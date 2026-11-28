@@ -6,12 +6,14 @@ Part of the [Pre1990_computer_history](https://github.com/telperion2025/Pre1990_
 
 ## Status
 
-📋 Source + spec phase — no code yet.
+🚧 Tier 1 in progress — Z8001 core implemented (ported from MAME's BSD-3-Clause Z8000 core, 411 instruction handlers), boot ROM runs.
 
 - [x] Research dossier ([docs/01-research-dossier.md](docs/01-research-dossier.md))
 - [x] Emulation specification ([docs/02-emulation-spec.md](docs/02-emulation-spec.md))
-- [ ] Asset collection: ROMs, Coherent 0.7.3 boot disks, recovered kernel source inventory
-- [ ] Z8001 core
+- [x] Z8001 core (Python, ~411 ops)
+- [ ] MMU (Z8010) full translation
+- [ ] Device models (6545 console, WD1003 HDD, FDC, serial)
+- [ ] Coherent 0.7.3 boot
 
 ## Project success gate
 
