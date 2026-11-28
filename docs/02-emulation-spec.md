@@ -1,0 +1,113 @@
+# 02 — Emulation Specification: Commodore 900
+
+**Target:** Commodore 900 (C900 / Z-Machine) — Z8000-based Unix workstation/server, cancelled 1985, ~50 prototypes.
+
+House conventions: spec before code, [C]/[S]/[TBD] confidence marks, Python-first with the campaign ladder (Python → Numba/Cython → Go → C/Rust).
+
+**Emulation tier:** Tier 2 (cycle-approximate at bus/DMA level) is the goal; Tier 1 (functional/instruction-accurate) is the first milestone. Behavioural fidelity against surviving ROMs and Coherent, not nanosecond timing.
+
+## 1. Core architecture
+
+### 1.1 CPU
+- **Zilog Z8001**, 16-bit segmented. 10 MHz announced / 6 MHz in early docs — runtime config (`--cpu-clock`), default 10 MHz. [C] Actual prototype speed [TBD].
+- System/normal (protected) CPU modes with privileged instructions and traps. [C]
+- **Z8070 APU** option, 24 MHz [C] — bus-attached co-processor, absent in minimum config. Coherent usage: [TBD].
+
+### 1.2 Memory management
+- **Zilog Z8010 MMU** — required device; system/normal mode address translation goes through it. [C]
+- RAM: 512 KB min, 2 MB max. [C]
+- Memory map layout: [TBD] — reconstruct from datamuseum.dk ROM dumps and the recovered Coherent kernel source (the drivers are effectively a memory map written in C).
+- Hi-res config: 128 KB dedicated VRAM separate from main RAM. [C]
+
+### 1.3 Video
+1. **Server console:** **6545-1 CRTC ("6845") memory-mapped video**, terminal emulation close to Heath H-19 / Zenith Z-19 (per recovered kernel source). [C]
+2. **Lo-res graphics path:** **MOS 8563 VDC** (originally designed for the C900; reached production in the C128) — 80x25 colour text, ~600x400 graphics, dedicated VRAM, 37 registers, block copies. Well-documented; C128 emulators as validation reference. [C]
+3. **Hi-res workstation path:** 1024x800, 128 KB dedicated VRAM, hardware blitter, overlapping-window environment. [C] Chipset unknown [TBD] — Tier 1 software-composited model first.
+
+### 1.4 Storage
+- **Floppy:** 5.25" quad-density 1.2 MB, SFD-1000-similar custom drive. [C] Controller model from PyReveng3's CBM900 FDC reverse engineering. [C]
+- **Hard disk:** WD1003-class controller [C]; 20 MB min (ST-225 / Miniscribe 3425), 40/67 MB options. [C]
+  - **Image geometry (fixed by datamuseum MFM capture):** iSBC-214-style format, 17 sectors, 4 heads, 616 cylinders, 512 B/sector, header CRC 0x1021, data CRC 0x140a0445. [C]
+  - **No controller interrupts** — the Z8001 polls the command block done flag. Model the polling. [C]
+  - Container: sector image + sidecar header carrying the geometry, so multiple HDD options coexist.
+- Custom C900 partitioning, different from the PC scheme. [C]
+
+### 1.5 I/O
+- Server config: multiple RS-232 ports, terminal multiplex, 19,200 bps max. Chipset/port count: [TBD].
+
+### 1.6 Software
+- **Coherent v0.7.3** (some 0.7.2), Mark Williams clean-room Unix clone, ~V7. Four floppies: lo-res boot, hi-res boot, common volumes 2-3. [C]
+- Coherent is BSD-3-Clause open source since 2015 [C]; the emulator still ships no ROM/OS images and requires user-supplied dumps from the zimmers/datamuseum archives (house policy).
+
+## 2. Emulator architecture (Python-first)
+
+```
+c900/
+  cpu/z8001.py        # Z8001 core: decode, execute, segmented addressing
+  cpu/z8070.py        # APU co-processor (optional device)
+  mmu/z8010.py        # Z8010 MMU: system/normal mode translation
+  bus.py              # memory map, DMA arbitration
+  video/crtc6545.py   # server console: 6545-1 + H-19 terminal emulation
+  video/vdc8563.py    # lo-res graphics path
+  video/hires.py     # 1024x800 path + blitter (Tier 1 software model first)
+  storage/fdc.py     # floppy controller
+  storage/hdc.py      # WD1003-class HDD controller + image container
+  serial.py           # RS-232 / terminal mux (server config)
+  board.py            # clock domains, device wiring, reset logic
+  machine.py          # config presets: 'workstation', 'server'
+  loader.py           # ROM loading, image validation, checksum manifest
+  tests/
+```
+
+Key decisions:
+- **MMU in the path:** all system-mode accesses translate through the Z8010 model; segment translation lives in mmu/z8010.py so segmentation bugs surface in one place.
+- **Clocking:** board.py owns clock-domain ratios (CPU 10 MHz default, APU 24 MHz, video dot clocks). Tier 1 = instruction budgets; Tier 2 = cycle-driven scheduler.
+- **Devices as bus-attachable objects** with tick budgets (Olivetti house conventions).
+
+## 3. Validation strategy
+
+1. **CPU unit:** Z8001 core against the Zilog Z8000 CPU Technical Manual (bitsavers, Mar81) and published Z8000 test material; cross-check behaviourally against existing Z8000 cores (own emulator, not wrapper).
+2. **Driver-source validation:** transcribe the recovered Coherent kernel drivers (hd.c, 6545-1 video, cmd/sh) into a host-side reference of expected device behaviour. The BitArchive source is effectively a hardware spec written in C.
+3. **ROM level:** boot the datamuseum/zimmers ROM dumps to first diagnostic output.
+4. **OS level:** Coherent 0.7.3 boots to multi-user shell. **Definition of project success.**
+5. **Interactive:** shell session, hi-res windowing demo (the recovered "csoup"/"chicken" starfield demos as visual checks), server terminal service.
+6. Register all ROMs/images with checksums in the campaign core-asset register.
+
+## 4. Milestones
+
+| # | Milestone | Gate |
+|---|---|---|
+| 0 | Asset collection: ROMs, Coherent disks, kernel source inventory, memory map reconstruction | Asset register entry |
+| 1 | Z8001 core passes instruction test suite | Tier 1 CPU |
+| 2 | Z8010 MMU + system/normal mode translation correct | Protected modes work |
+| 3 | ROMs boot to diagnostic output | Tier 1 machine |
+| 4 | 6545-1 console renders H-19-style output | Server console interactive |
+| 5 | Coherent boots to shell | **Project success gate** |
+| 6 | 8563 lo-res graphics + hi-res 1024x800 Tier 1 model | Workstation config |
+| 7 | Server config: serial terminals + HDD image (WD1003 polling model) | Full machine |
+| 8 | Tier 2 timing upgrade if software demands it | Performance/timing gate |
+
+## 5. Open questions
+
+| ID | Question | Resolution path |
+|---|---|---|
+| Q1 | Exact memory map and I/O port assignments | datamuseum.dk ROM RE + Hughes 1985 hardware spec + recovered kernel source |
+| Q2 | Actual prototype clock rate (6 vs 10 MHz) | surviving hardware notes |
+| Q3 | Floppy controller register interface | PyReveng3 CBM900 example |
+| Q4 | Hi-res blitter chipset and register interface | board-level RE; Tier 1 approximation may be permanent |
+| Q5 | 8563 vs 6545-1 across configs (lo-res vs server boot disks) | compare boot disk variants |
+| Q6 | APU presence in shipped prototypes; Coherent usage | software archaeology |
+| Q7 | Server serial mux hardware (UART type, port count) | brochures, datamuseum.dk |
+
+## 6. Sources
+
+- Wikipedia: Commodore 900 (LeBold, Commodore Microcomputers 9/1985; Hughes 1985 hardware spec; Computerworld 1983/1985; Commodore User 5/1984; Rochkind, Byte 11/1985; Bagnall, On the Edge)
+- datamuseum.dk — CBM900 wiki, BitArchive aa/cbm900, Bits:30001972 (kernel source), Bits:30001199 (HDD format)
+- Frank Hughes C900 Hardware Spec scan — archive.org/details/commodorec900hardwarespec
+- C900 System Hardware Specification — vintagecomputer.ca/files/Commodore/C900/
+- floodgap.com "Secret Weapons of Commodore: The CBM 900"
+- zimmers.net /pub/cbm/firmware/computers/c900/ (ROMs + disk images)
+- github.com/bsdphk/PyReveng3 (FDC RE)
+- bitsavers Z8000 CPU Technical Manual (Mar81)
+
+*Spec v1.1, 2026-11-28 — original draft 2026-11-28, updated same day with research-dossier findings (Z8010 MMU, 6545-1 console, WD1003 geometry, Coherent licensing).*
