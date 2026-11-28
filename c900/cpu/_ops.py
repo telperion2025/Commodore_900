@@ -6725,8 +6725,8 @@ def ZD_dsp12(self):
 
 def ZE_cccc_dsp8(self):
 
-    dsp8 = self.get_operand(0)  # signed?
-    dsp8 = dsp8 if dsp8 < 128 else dsp8-256
+    dsp8 = self.get_operand(0) & 0xFF
+    dsp8 = dsp8 if dsp8 < 128 else dsp8 - 256
 
     cc = (self.get_operand(0) >> 8) & 15
 

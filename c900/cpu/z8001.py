@@ -955,6 +955,270 @@ class Z8001:
     def sadb_placeholder(self):
         pass
 
+
+    def sllb(self, dest, count):
+        dest &= 0xFF; count &= 0x0F
+        result = dest; c = 0; v = 0
+        self.clr_czsv()
+        for _ in range(count):
+            prev = result; c = result & 0x80; result = (result << 1) & 0xFF; v |= (result ^ prev) & 0x80
+        if result == 0: self.set_z()
+        elif result & 0x80: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return result
+
+    def sllw(self, dest, count):
+        dest &= 0xFFFF; count &= 0x0F
+        result = dest; c = 0; v = 0
+        self.clr_czsv()
+        for _ in range(count):
+            prev = result; c = result & 0x8000; result = (result << 1) & 0xFFFF; v |= (result ^ prev) & 0x8000
+        if result == 0: self.set_z()
+        elif result & 0x8000: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return result
+
+    def slll(self, dest, count):
+        dest &= 0xFFFFFFFF; count &= 0x0F
+        result = dest; c = 0; v = 0
+        self.clr_czsv()
+        for _ in range(count):
+            prev = result; c = result & 0x80000000; result = (result << 1) & 0xFFFFFFFF; v |= (result ^ prev) & 0x80000000
+        if result == 0: self.set_z()
+        elif result & 0x80000000: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return result
+
+    def slaw(self, dest, count):
+        dest &= 0xFFFF; count &= 0x0F
+        result = (dest << 0) & 0xFFFF
+        # arithmetic: sign extend
+        r = dest
+        c = 0; v = 0
+        self.clr_czsv()
+        for _ in range(count):
+            prev = r & 0xFFFF
+            c = r & 0x8000
+            r = (r << 1) & 0xFFFF
+            v |= (r ^ prev) & 0x8000
+        r &= 0xFFFF
+        if r == 0: self.set_z()
+        elif r & 0x8000: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return r
+
+    def slal(self, dest, count):
+        dest &= 0xFFFFFFFF; count &= 0x0F
+        r = dest; c = 0; v = 0
+        self.clr_czsv()
+        for _ in range(count):
+            prev = r & 0xFFFFFFFF
+            c = r & 0x80000000
+            r = (r << 1) & 0xFFFFFFFF
+            v |= (r ^ prev) & 0x80000000
+        if r == 0: self.set_z()
+        elif r & 0x80000000: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return r
+
+    def slab(self, dest, count):
+        dest &= 0xFF; count &= 0x0F
+        r = dest; c = 0; v = 0
+        self.clr_czsv()
+        for _ in range(count):
+            prev = r & 0xFF
+            c = r & 0x80
+            r = (r << 1) & 0xFF
+            v |= (r ^ prev) & 0x80
+        if r == 0: self.set_z()
+        elif r & 0x80: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return r
+
+    def srlb(self, dest, count):
+        dest &= 0xFF; count &= 0x0F
+        r = dest; c = 0; v = 0
+        self.clr_czsv()
+        for _ in range(count):
+            prev = r; c = r & 0x01; r = (r >> 1) & 0xFF; v |= (r ^ prev) & 0x80
+        if r == 0: self.set_z()
+        elif r & 0x80: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return r
+
+    def srlw(self, dest, count):
+        dest &= 0xFFFF; count &= 0x0F
+        r = dest; c = 0; v = 0
+        self.clr_czsv()
+        for _ in range(count):
+            prev = r; c = r & 0x0001; r = (r >> 1) & 0xFFFF; v |= (r ^ prev) & 0x8000
+        if r == 0: self.set_z()
+        elif r & 0x8000: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return r
+
+    def srll(self, dest, count):
+        dest &= 0xFFFFFFFF; count &= 0x0F
+        r = dest; c = 0; v = 0
+        self.clr_czsv()
+        for _ in range(count):
+            prev = r; c = r & 0x00000001; r = (r >> 1) & 0xFFFFFFFF; v |= (r ^ prev) & 0x80000000
+        if r == 0: self.set_z()
+        elif r & 0x80000000: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return r
+
+    def sraw(self, dest, count):
+        dest &= 0xFFFF; count &= 0x0F
+        r = dest
+        self.clr_czsv()
+        c = 0
+        for _ in range(count):
+            c = r & 0x0001
+            r = (r >> 1) & 0xFFFF
+            if r & 0x4000:
+                r |= 0x8000
+        if r == 0: self.set_z()
+        elif r & 0x8000: self.set_s()
+        if c: self.set_c()
+        return r
+
+    def sral(self, dest, count):
+        dest &= 0xFFFFFFFF; count &= 0x0F
+        r = dest
+        self.clr_czsv()
+        c = 0
+        for _ in range(count):
+            c = r & 0x00000001
+            r = (r >> 1) & 0xFFFFFFFF
+            if r & 0x40000000:
+                r |= 0x80000000
+        if r == 0: self.set_z()
+        elif r & 0x80000000: self.set_s()
+        if c: self.set_c()
+        return r
+
+    def srab(self, dest, count):
+        dest &= 0xFF; count &= 0x0F
+        r = dest
+        self.clr_czsv()
+        c = 0
+        for _ in range(count):
+            c = r & 0x01
+            r = (r >> 1) & 0xFF
+            if r & 0x40:
+                r |= 0x80
+        if r == 0: self.set_z()
+        elif r & 0x80: self.set_s()
+        if c: self.set_c()
+        return r
+
+    def sdlb(self, dest, count):
+        # dynamic: count can be negative
+        dest &= 0xFF
+        r = dest; c = 0; v = 0
+        self.clr_czsv()
+        cnt = count
+        while cnt > 0:
+            prev = r; c = r & 0x80; r = (r << 1) & 0xFF; v |= (r ^ prev) & 0x80; cnt -= 1
+        while cnt < 0:
+            prev = r; c = r & 0x01; r = (r >> 1) & 0xFF; v |= (r ^ prev) & 0x80; cnt += 1
+        if r == 0: self.set_z()
+        elif r & 0x80: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return r
+
+    def sdlw(self, dest, count):
+        dest &= 0xFFFF
+        r = dest; c = 0; v = 0
+        self.clr_czsv()
+        cnt = count
+        while cnt > 0:
+            prev = r; c = r & 0x8000; r = (r << 1) & 0xFFFF; v |= (r ^ prev) & 0x8000; cnt -= 1
+        while cnt < 0:
+            prev = r; c = r & 0x0001; r = (r >> 1) & 0xFFFF; v |= (r ^ prev) & 0x8000; cnt += 1
+        if r == 0: self.set_z()
+        elif r & 0x8000: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return r
+
+    def sdll(self, dest, count):
+        dest &= 0xFFFFFFFF
+        r = dest; c = 0; v = 0
+        self.clr_czsv()
+        cnt = count
+        while cnt > 0:
+            prev = r; c = r & 0x80000000; r = (r << 1) & 0xFFFFFFFF; v |= (r ^ prev) & 0x80000000; cnt -= 1
+        while cnt < 0:
+            prev = r; c = r & 0x00000001; r = (r >> 1) & 0xFFFFFFFF; v |= (r ^ prev) & 0x80000000; cnt += 1
+        if r == 0: self.set_z()
+        elif r & 0x80000000: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return r
+
+    def sdab(self, dest, count):
+        dest &= 0xFF
+        r = dest; c = 0; v = 0
+        self.clr_czsv()
+        cnt = count
+        while cnt > 0:
+            prev = r; c = r & 0x80; r = (r << 1) & 0xFF; v |= (r ^ prev) & 0x80; cnt -= 1
+        while cnt < 0:
+            c = r & 0x01; r = (r >> 1) & 0xFF
+            if r & 0x40: r |= 0x80
+            cnt += 1
+        if r == 0: self.set_z()
+        elif r & 0x80: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return r
+
+    def sdaw(self, dest, count):
+        dest &= 0xFFFF
+        r = dest; c = 0; v = 0
+        self.clr_czsv()
+        cnt = count
+        while cnt > 0:
+            prev = r; c = r & 0x8000; r = (r << 1) & 0xFFFF; v |= (r ^ prev) & 0x8000; cnt -= 1
+        while cnt < 0:
+            c = r & 0x0001; r = (r >> 1) & 0xFFFF
+            if r & 0x4000: r |= 0x8000
+            cnt += 1
+        if r == 0: self.set_z()
+        elif r & 0x8000: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return r
+
+    def sdal(self, dest, count):
+        dest &= 0xFFFFFFFF
+        r = dest; c = 0; v = 0
+        self.clr_czsv()
+        cnt = count
+        while cnt > 0:
+            prev = r; c = r & 0x80000000; r = (r << 1) & 0xFFFFFFFF; v |= (r ^ prev) & 0x80000000; cnt -= 1
+        while cnt < 0:
+            c = r & 0x00000001; r = (r >> 1) & 0xFFFFFFFF
+            if r & 0x40000000: r |= 0x80000000
+            cnt += 1
+        if r == 0: self.set_z()
+        elif r & 0x80000000: self.set_s()
+        if c: self.set_c()
+        if v: self.set_v()
+        return r
+
     # ---------- io ----------
     def in_byte(self, special, addr):
         return self.io_read_b(special, addr)
@@ -1071,6 +1335,9 @@ class Z8001:
             fcw = (self.mem[2] << 8) | self.mem[3]
             self.change_fcw(fcw)
             return
+        # EPU trap: clear without action (EPA not used)
+        if self.irq_req & Z8000_EPU:
+            self.irq_req &= ~Z8000_EPU
         # other interrupts simplified: handle NVI if pending
         if (self.irq_req & Z8000_NVI) and (self.fcw & F_NVIE):
             self.change_fcw(self.fcw | F_S_N | F_SEG)
