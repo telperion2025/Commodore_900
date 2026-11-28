@@ -75,6 +75,13 @@ class Z8001:
         self.get_address_mode = 0
         self.use_seg = 0
         self.use_ofs = 0
+        # Trace / loop detection
+        self.trace = False
+        self.trace_buffer = []
+        self.trace_size = 200
+        self.trace_loop_threshold = 50
+        self._trace_pc_counts = {}
+        self._step_count = 0
         # IO callbacks
         self.io_read_b = lambda mode, addr: 0
         self.io_read_w = lambda mode, addr: 0
@@ -1360,6 +1367,19 @@ class Z8001:
         self.pc = (self.pc + 2) & 0x7FFFFF
         self.op[0] = opc
         self.op_valid = 1
+        # Trace recording
+        if self.trace:
+            self.trace_buffer.append((self._step_count, pc_before, self.rw(4), self.fcw))
+            if len(self.trace_buffer) > self.trace_size:
+                self.trace_buffer.pop(0)
+            self._trace_pc_counts[pc_before] = self._trace_pc_counts.get(pc_before, 0) + 1
+            if self._trace_pc_counts[pc_before] >= self.trace_loop_threshold:
+                print("\n=== LOOP DETECTED at PC=0x%04x (seen %d times) ===" % (pc_before, self._trace_pc_counts[pc_before]))
+                print("Last 10 trace entries:")
+                for entry in self.trace_buffer[-10:]:
+                    print("  step=%d PC=0x%04x R4=0x%04x FCW=0x%04x" % entry)
+                self.trace = False
+        self._step_count += 1
         meth_name = self.dispatch[opc]
         meth = getattr(self, meth_name, None)
         if meth is None:
