@@ -1,2 +1,7 @@
 __pycache__/
 *.pyc
+
+# Development assets (ROMs, disk images) - not shipped
+assets/
+*.bin
+*.rom

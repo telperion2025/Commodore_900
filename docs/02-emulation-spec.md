@@ -37,7 +37,7 @@ House conventions: spec before code, [C]/[S]/[TBD] confidence marks, Python-firs
 
 ### 1.6 Software
 - **Coherent v0.7.3** (some 0.7.2), Mark Williams clean-room Unix clone, ~V7. Four floppies: lo-res boot, hi-res boot, common volumes 2-3. [C]
-- Coherent is BSD-3-Clause open source since 2015 [C]; the emulator still ships no ROM/OS images and requires user-supplied dumps from the zimmers/datamuseum archives (house policy).
+- Coherent is BSD-3-Clause open source since 2015 [C]. Boot ROMs and Coherent media are included in `assets/` for development (Commodore 900 is abandonware; ROMs are Commodore firmware, Coherent is Mark Williams BSD-3-Clause). House policy on commercial ROMs deprecated for this project.
 
 ## 2. Emulator architecture (Python-first)
 
