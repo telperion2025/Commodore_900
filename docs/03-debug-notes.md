@@ -98,13 +98,39 @@ Ring buffer of last 200 `(step, PC, R4, FCW)` tuples. Dumps trace when same PC s
 | `docs/01-research-dossier.md` | Hardware research |
 | `docs/02-emulation-spec.md` | Emulation spec |
 
+## Coherent Kernel Source Findings (from datamuseum.dk Bits:30001972)
+
+### Memory-Mapped Video (mm.c)
+- **Segment**: 0x3A (MMSEG), **Base address**: 0x370000 (MMADDR)
+- **Screen memory**: 80x25 = 2000 chars, 2 bytes each (char + attribute) = 4000 bytes
+- **Bit 0 of address**: 0 = character, 1 = attribute
+- **14 bits** given to CRTC; upper 3 bits replicated as 0 for mono (2048 positions)
+- **CRTC port**: 0x3B4 (mono) or 0x3D4 (color) — but boot ROM uses 0x00FC/0x0FF8
+- **Mono 80x25 register settings**: 0x61, 0x50, 0x52, 0x0F, 0x19, 0x06, 0x19, 0x19, 0x02, 0x0D
+- **Attributes**: ATT=0x0700, INTENSE=0x0800, BLINK=0x8000, REVERSE=0x7000, UNDERL=0x0100
+- **Cursor**: normal (underline) = (0xB<<8)|0xC, block = (0x1<<8)|0xC
+
+### HDD Controller (wd.c)
+- **Port**: WDIO = 0x0500 (word mode)
+- **Commands**: WDTDR=0x00, WDREST=0x01, WDRSS=0x03, WDCTF=0x05, WDFMTT=0x06, WDREAD=0x08, WDWRITE=0x0A, WDSDP=0x0C, WDCCBA=0x0F
+- **NSEC**: 17 sectors per track
+- **Command block**: 16 bytes at physical 0x80000 (WDCMDBLKPADDR)
+- **DMA buffer**: 0x80400 (WDBUFPADDR)
+- **Wake controller**: out(WDIO, 1); reset IEO: out(WDIO, 0)
+- **Interrupt vector**: WDVEC = 0x80
+- **Geometry**: 612 cyl, 4 heads, 17 sectors, 512 bytes (from datamuseum.dk)
+- **Partition table**: 16 entries, 20765 blocks each (first 4 partitions)
+
+### Key Insight: Memory-Mapped Video
+Screen memory is at segment 0x3A, physical address 0x370000. The CRTC is accessed via port 0x3B4 (mono). But the boot ROM uses 0x00FC/0x0FF8. The boot ROM's video output goes to port 0x0FF8 (captured by console). Coherent's video driver uses memory-mapped access at 0x370000.
+
 ## Next Steps
 
 1. **Debug LDA/segment addressing** — The `JP T, @R10` at 0x0bfa jumps to 0x01c0 (the LDA itself), creating an infinite loop. Investigate `addr_to_reg`, `make_segmented_pc`, and `segmented_addr`.
 
-2. **Implement proper 6545 CRTC** — Register reads/writes, cursor position, start address. Currently treats all writes as character output.
+2. **Implement memory-mapped video** — Screen memory at 0x370000 (segment 0x3A). Store writes, render on demand.
 
-3. **WD1003 HDD** — Test command block protocol with Coherent disk image. The `hd.c` driver from datamuseum.dk gives the exact protocol.
+3. **WD1003 HDD** — Test command block protocol with Coherent disk image. The `wd.c` driver gives the exact protocol.
 
 4. **Coherent boot** — Once "K OK" prints, work toward multi-user shell.
 
