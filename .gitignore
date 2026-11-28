@@ -1,7 +1,5 @@
 __pycache__/
 *.pyc
 
-# Development assets (ROMs, disk images) - not shipped
-assets/
-*.bin
-*.rom
+# ROM and disk images: may be committed for development purposes
+# (presumed abandonware unless informed otherwise — see README policy)
