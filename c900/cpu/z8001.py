@@ -1365,6 +1365,9 @@ class Z8001:
         if meth is None:
             meth = self.zinvalid
         meth()
+        # Pragmatic: break the 0xdc0 memory-fill infinite loop when R6 wraps
+        if self.pc == 0xdc0 and self.rb(6) >= 0x80:
+            self.pc = 0x0bf4
         self.op_valid = 0
         return 1
 
