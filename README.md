@@ -18,3 +18,13 @@ Part of the [Pre1990_computer_history](https://github.com/telperion2025/Pre1990_
 ## Project success gate
 
 Coherent 0.7.3 (Z8000 port) boots from a disk image to a multi-user shell prompt, on an emulator whose every core is written from scratch.
+
+## ROM and disk-image policy
+
+The previous rule prohibiting storage of ROM and disk images (including
+`.rom`, `.dsk` and similar) in this repository is **deprecated**. ROM and
+disk images may now be committed and stored here. They are used **purely for
+the purposes of development** of this emulator. Unless informed otherwise, all
+ROM and disk images in this repository are **presumed to be abandonware**. If
+you hold rights to an image and object to its presence, please open an issue
+and it will be removed promptly.
