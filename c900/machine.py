@@ -13,7 +13,7 @@ def make_machine(config="server"):
     bus = Bus(cpu)
     crtc = Crtc6545()
     serial = SerialMux()
-    hdc = HardDiskController()
+    hdc = HardDiskController("/Users/andrewchristison/Commodore_900/assets/Coherent.0.7.3.Vol1.Hi.Res.bin")
     hdc._cpu = cpu
     fdc = FloppyController()
     for port in (0x00FC, 0x01FC, 0x0FF8, 0x0FFC, 0x08FC, 0x0CFC,
