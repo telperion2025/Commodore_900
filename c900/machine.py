@@ -15,6 +15,7 @@ def make_machine(config="server"):
     console = TextConsole()
     serial = SerialMux()
     hdc = HardDiskController()
+    hdc._cpu = cpu
     fdc = FloppyController()
     for port in (0x00FC, 0x01FC, 0x0FF8, 0x0FFC, 0x08FC, 0x0CFC,
                  0x11F8, 0x13F8, 0x14F8, 0x20F8, 0x01F8):
