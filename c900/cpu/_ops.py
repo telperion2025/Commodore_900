@@ -796,8 +796,8 @@ def Z26_0000_ssss_0000_dddd_0000_0000(self):
 
     dst = (self.get_operand(1) >> 8) & 15
 
-    if self.rb(dst) & (1 << (self.rw(src) & 7)): self.clr_z
-    else: self.set_z
+    if self.rb(dst) & (1 << (self.rw(src) & 7)): self.clr_z()
+    else: self.set_z()
 
 def Z26_ddN0_imm4(self):
 
@@ -805,8 +805,8 @@ def Z26_ddN0_imm4(self):
 
     dst = (self.get_operand(0) >> 4) & 15
 
-    if self.rdir_b(dst) & bit: self.clr_z
-    else: self.set_z
+    if self.rdir_b(dst) & bit: self.clr_z()
+    else: self.set_z()
 
 def Z27_0000_ssss_0000_dddd_0000_0000(self):
 
@@ -814,8 +814,8 @@ def Z27_0000_ssss_0000_dddd_0000_0000(self):
 
     dst = (self.get_operand(1) >> 8) & 15
 
-    if self.rw(dst) & (1 << (self.rw(src) & 15)): self.clr_z
-    else: self.set_z
+    if self.rw(dst) & (1 << (self.rw(src) & 15)): self.clr_z()
+    else: self.set_z()
 
 def Z27_ddN0_imm4(self):
 
@@ -823,8 +823,8 @@ def Z27_ddN0_imm4(self):
 
     dst = (self.get_operand(0) >> 4) & 15
 
-    if self.rdir_w(dst) & bit: self.clr_z
-    else: self.set_z
+    if self.rdir_w(dst) & bit: self.clr_z()
+    else: self.set_z()
 
 def Z28_ddN0_imm4m1(self):
 
@@ -1148,15 +1148,16 @@ def Z3A_ssss_0000_0000_aaaa_dddd_x000(self):
 
     self.add_to_addr_reg(dst, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1176,15 +1177,16 @@ def Z3A_ssss_0001_0000_aaaa_dddd_x000(self):
 
     self.add_to_addr_reg(dst, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1204,15 +1206,16 @@ def Z3A_ssss_0010_0000_aaaa_dddd_x000(self):
 
     self.add_to_addr_reg(src, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1232,15 +1235,16 @@ def Z3A_ssss_0011_0000_aaaa_dddd_x000(self):
 
     self.add_to_addr_reg(src, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1300,15 +1304,16 @@ def Z3A_ssss_1000_0000_aaaa_dddd_x000(self):
 
     sub_from_addr_reg(dst, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1328,15 +1333,16 @@ def Z3A_ssss_1001_0000_aaaa_dddd_x000(self):
 
     sub_from_addr_reg(dst, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1356,15 +1362,16 @@ def Z3A_ssss_1010_0000_aaaa_dddd_x000(self):
 
     sub_from_addr_reg(src, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1384,15 +1391,16 @@ def Z3A_ssss_1011_0000_aaaa_dddd_x000(self):
 
     sub_from_addr_reg(src, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1412,15 +1420,16 @@ def Z3B_ssss_0000_0000_aaaa_dddd_x000(self):
 
     self.add_to_addr_reg(dst, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1440,15 +1449,16 @@ def Z3B_ssss_0001_0000_aaaa_dddd_x000(self):
 
     self.add_to_addr_reg(dst, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1468,15 +1478,16 @@ def Z3B_ssss_0010_0000_aaaa_dddd_x000(self):
 
     self.add_to_addr_reg(src, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1496,15 +1507,16 @@ def Z3B_ssss_0011_0000_aaaa_dddd_x000(self):
 
     self.add_to_addr_reg(src, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1564,15 +1576,16 @@ def Z3B_ssss_1000_0000_aaaa_dddd_x000(self):
 
     sub_from_addr_reg(dst, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1592,15 +1605,16 @@ def Z3B_ssss_1001_0000_aaaa_dddd_x000(self):
 
     sub_from_addr_reg(dst, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1620,15 +1634,16 @@ def Z3B_ssss_1010_0000_aaaa_dddd_x000(self):
 
     sub_from_addr_reg(src, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -1648,15 +1663,16 @@ def Z3B_ssss_1011_0000_aaaa_dddd_x000(self):
 
     sub_from_addr_reg(src, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -2876,8 +2892,8 @@ def Z66_0000_imm4_addr(self):
 
     addr = self.get_addr_operand(1)
 
-    if self.rdmem_b("data", addr) & bit: self.clr_z
-    else: self.set_z
+    if self.rdmem_b("data", addr) & bit: self.clr_z()
+    else: self.set_z()
 
 def Z66_ddN0_imm4_addr(self):
 
@@ -2889,8 +2905,8 @@ def Z66_ddN0_imm4_addr(self):
 
     addr = self.addr_add(addr, self.rw(dst))
 
-    if self.rdmem_b("data", addr) & bit: self.clr_z
-    else: self.set_z
+    if self.rdmem_b("data", addr) & bit: self.clr_z()
+    else: self.set_z()
 
 def Z67_0000_imm4_addr(self):
 
@@ -2898,8 +2914,8 @@ def Z67_0000_imm4_addr(self):
 
     addr = self.get_addr_operand(1)
 
-    if self.rdmem_w("data", addr) & bit: self.clr_z
-    else: self.set_z
+    if self.rdmem_w("data", addr) & bit: self.clr_z()
+    else: self.set_z()
 
 def Z67_ddN0_imm4_addr(self):
 
@@ -2911,8 +2927,8 @@ def Z67_ddN0_imm4_addr(self):
 
     addr = self.addr_add(addr, self.rw(dst))
 
-    if self.rdmem_w("data", addr) & bit: self.clr_z
-    else: self.set_z
+    if self.rdmem_w("data", addr) & bit: self.clr_z()
+    else: self.set_z()
 
 def Z68_0000_imm4m1_addr(self):
 
@@ -3343,7 +3359,7 @@ def Z7B_dddd_1101(self):
 
     if m_mi:
 
-        self.clr_z
+        self.clr_z()
 
         self.clr_s
 
@@ -3354,7 +3370,7 @@ def Z7B_dddd_1101(self):
 
 
 
-    self.set_z
+    self.set_z()
 
     m_mo_out(ASSERT_LINE)
 
@@ -3848,7 +3864,7 @@ def Z9C_dddd_1000(self):
 
     self.clr_zs
 
-    if not self.rl(dst): self.set_z
+    if not self.rl(dst): self.set_z()
     elif self.rl(dst) & S32: self.set_s
 
 def Z9D_imm8(self):
@@ -4085,8 +4101,8 @@ def ZA6_dddd_imm4(self):
 
     dst = (self.get_operand(0) >> 4) & 15
 
-    if self.rb(dst) & bit: self.clr_z
-    else: self.set_z
+    if self.rb(dst) & bit: self.clr_z()
+    else: self.set_z()
 
 def ZA7_dddd_imm4(self):
 
@@ -4094,8 +4110,8 @@ def ZA7_dddd_imm4(self):
 
     dst = (self.get_operand(0) >> 4) & 15
 
-    if self.rw(dst) & bit: self.clr_z
-    else: self.set_z
+    if self.rw(dst) & bit: self.clr_z()
+    else: self.set_z()
 
 def ZA8_dddd_imm4m1(self):
 
@@ -4563,15 +4579,16 @@ def ZB8_ddN0_0010_0000_rrrr_ssN0_0000(self):
 
     xlt = self.rdbx_b(src, self.rdir_b(dst))
 
-    if xlt: self.clr_z
-    else: self.set_z
+    if xlt: self.clr_z()
+    else: self.set_z()
 
     self.set_rb(1, xlt)
 
     self.add_to_addr_reg(dst, 1)
 
-    if --self.rw(cnt): self.clr_v
-    else: self.set_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt): self.clr_v()
+    else: self.set_v()
 
 def ZB8_ddN0_0110_0000_rrrr_ssN0_1110(self):
 
@@ -4583,16 +4600,17 @@ def ZB8_ddN0_0110_0000_rrrr_ssN0_1110(self):
 
     xlt = self.rdbx_b(src, self.rdir_b(dst))
 
-    if xlt: self.clr_z
-    else: self.set_z
+    if xlt: self.clr_z()
+    else: self.set_z()
 
     self.set_rb(1, xlt)
 
     self.add_to_addr_reg(dst, 1)
 
-    if --self.rw(cnt):
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
 
-        self.clr_v
+        self.clr_v()
 
         if not xlt: self.pc -= 4
 
@@ -4611,15 +4629,16 @@ def ZB8_ddN0_1010_0000_rrrr_ssN0_0000(self):
 
     xlt = self.rdbx_b(src, self.rdir_b(dst))
 
-    if xlt: self.clr_z
-    else: self.set_z
+    if xlt: self.clr_z()
+    else: self.set_z()
 
     sub_from_addr_reg(dst, 1)
 
     self.set_rb(1, xlt)
 
-    if --self.rw(cnt): self.clr_v
-    else: self.set_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt): self.clr_v()
+    else: self.set_v()
 
 def ZB8_ddN0_1110_0000_rrrr_ssN0_1110(self):
 
@@ -4631,16 +4650,17 @@ def ZB8_ddN0_1110_0000_rrrr_ssN0_1110(self):
 
     xlt = self.rdbx_b(src, self.rdir_b(dst))
 
-    if xlt: self.clr_z
-    else: self.set_z
+    if xlt: self.clr_z()
+    else: self.set_z()
 
     self.set_rb(1, xlt)
 
     sub_from_addr_reg(dst, 1)
 
-    if --self.rw(cnt):
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
 
-        self.clr_v
+        self.clr_v()
 
         if not xlt: self.pc -= 4
 
@@ -4668,8 +4688,9 @@ def ZB8_ddN0_0000_0000_rrrr_ssN0_0000(self):
 
     self.add_to_addr_reg(dst, 1)
 
-    if --self.rw(cnt): self.clr_v
-    else: self.set_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt): self.clr_v()
+    else: self.set_v()
 
 def ZB8_ddN0_0100_0000_rrrr_ssN0_0000(self):
 
@@ -4690,8 +4711,9 @@ def ZB8_ddN0_0100_0000_rrrr_ssN0_0000(self):
 
     self.add_to_addr_reg(dst, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
         self.pc -= 4
 
 
@@ -4716,8 +4738,9 @@ def ZB8_ddN0_1000_0000_rrrr_ssN0_0000(self):
 
     sub_from_addr_reg(dst, 1)
 
-    if --self.rw(cnt): self.clr_v
-    else: self.set_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt): self.clr_v()
+    else: self.set_v()
 
 def ZB8_ddN0_1100_0000_rrrr_ssN0_0000(self):
 
@@ -4738,8 +4761,9 @@ def ZB8_ddN0_1100_0000_rrrr_ssN0_0000(self):
 
     sub_from_addr_reg(dst, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
         self.pc -= 4
 
 
@@ -4776,83 +4800,83 @@ def ZBA_ssN0_0000_0000_rrrr_dddd_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -4860,8 +4884,9 @@ def ZBA_ssN0_0000_0000_rrrr_dddd_cccc(self):
 
     self.add_to_addr_reg(src, 1)
 
-    if --self.rw(cnt): self.clr_v
-    else: self.set_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt): self.clr_v()
+    else: self.set_v()
 
 def ZBA_ssN0_0001_0000_rrrr_ddN0_x000(self):
 
@@ -4879,15 +4904,16 @@ def ZBA_ssN0_0001_0000_rrrr_ddN0_x000(self):
 
     self.add_to_addr_reg(dst, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -4906,83 +4932,83 @@ def ZBA_ssN0_0010_0000_rrrr_ddN0_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -4992,8 +5018,9 @@ def ZBA_ssN0_0010_0000_rrrr_ddN0_cccc(self):
 
     self.add_to_addr_reg(dst, 1)
 
-    if --self.rw(cnt): self.clr_v
-    else: self.set_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt): self.clr_v()
+    else: self.set_v()
 
 def ZBA_ssN0_0100_0000_rrrr_dddd_cccc(self):
 
@@ -5010,83 +5037,83 @@ def ZBA_ssN0_0100_0000_rrrr_dddd_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -5094,8 +5121,9 @@ def ZBA_ssN0_0100_0000_rrrr_dddd_cccc(self):
 
     self.add_to_addr_reg(src, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
         if not (self.fcw & F_Z): self.pc -= 4
 
 
@@ -5116,83 +5144,83 @@ def ZBA_ssN0_0110_0000_rrrr_ddN0_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -5202,8 +5230,9 @@ def ZBA_ssN0_0110_0000_rrrr_ddN0_cccc(self):
 
     self.add_to_addr_reg(dst, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
         if not (self.fcw & F_Z): self.pc -= 4
 
 
@@ -5224,83 +5253,83 @@ def ZBA_ssN0_1000_0000_rrrr_dddd_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -5308,8 +5337,9 @@ def ZBA_ssN0_1000_0000_rrrr_dddd_cccc(self):
 
     sub_from_addr_reg(src, 1)
 
-    if --self.rw(cnt): self.clr_v
-    else: self.set_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt): self.clr_v()
+    else: self.set_v()
 
 def ZBA_ssN0_1001_0000_rrrr_ddN0_x000(self):
 
@@ -5327,15 +5357,16 @@ def ZBA_ssN0_1001_0000_rrrr_ddN0_x000(self):
 
     sub_from_addr_reg(dst, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -5354,83 +5385,83 @@ def ZBA_ssN0_1010_0000_rrrr_ddN0_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -5440,8 +5471,9 @@ def ZBA_ssN0_1010_0000_rrrr_ddN0_cccc(self):
 
     sub_from_addr_reg(dst, 1)
 
-    if --self.rw(cnt): self.clr_v
-    else: self.set_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt): self.clr_v()
+    else: self.set_v()
 
 def ZBA_ssN0_1100_0000_rrrr_dddd_cccc(self):
 
@@ -5458,83 +5490,83 @@ def ZBA_ssN0_1100_0000_rrrr_dddd_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -5542,8 +5574,9 @@ def ZBA_ssN0_1100_0000_rrrr_dddd_cccc(self):
 
     sub_from_addr_reg(src, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
         if not (self.fcw & F_Z): self.pc -= 4
 
 
@@ -5564,83 +5597,83 @@ def ZBA_ssN0_1110_0000_rrrr_ddN0_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -5650,8 +5683,9 @@ def ZBA_ssN0_1110_0000_rrrr_ddN0_cccc(self):
 
     sub_from_addr_reg(dst, 1)
 
-    if --self.rw(cnt):
-        self.clr_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
         if not (self.fcw & F_Z): self.pc -= 4
 
 
@@ -5672,83 +5706,83 @@ def ZBB_ssN0_0000_0000_rrrr_dddd_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -5756,8 +5790,9 @@ def ZBB_ssN0_0000_0000_rrrr_dddd_cccc(self):
 
     self.add_to_addr_reg(src, 2)
 
-    if --self.rw(cnt): self.clr_v
-    else: self.set_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt): self.clr_v()
+    else: self.set_v()
 
 def ZBB_ssN0_0001_0000_rrrr_ddN0_x000(self):
 
@@ -5775,15 +5810,16 @@ def ZBB_ssN0_0001_0000_rrrr_ddN0_x000(self):
 
     self.add_to_addr_reg(dst, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -5802,83 +5838,83 @@ def ZBB_ssN0_0010_0000_rrrr_ddN0_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -5888,8 +5924,9 @@ def ZBB_ssN0_0010_0000_rrrr_ddN0_cccc(self):
 
     self.add_to_addr_reg(dst, 2)
 
-    if --self.rw(cnt): self.clr_v
-    else: self.set_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt): self.clr_v()
+    else: self.set_v()
 
 def ZBB_ssN0_0100_0000_rrrr_dddd_cccc(self):
 
@@ -5906,83 +5943,83 @@ def ZBB_ssN0_0100_0000_rrrr_dddd_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -5990,8 +6027,9 @@ def ZBB_ssN0_0100_0000_rrrr_dddd_cccc(self):
 
     self.add_to_addr_reg(src, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
         if not (self.fcw & F_Z): self.pc -= 4
 
 
@@ -6012,83 +6050,83 @@ def ZBB_ssN0_0110_0000_rrrr_ddN0_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -6098,8 +6136,9 @@ def ZBB_ssN0_0110_0000_rrrr_ddN0_cccc(self):
 
     self.add_to_addr_reg(dst, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
         if not (self.fcw & F_Z): self.pc -= 4
 
 
@@ -6120,83 +6159,83 @@ def ZBB_ssN0_1000_0000_rrrr_dddd_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -6204,8 +6243,9 @@ def ZBB_ssN0_1000_0000_rrrr_dddd_cccc(self):
 
     sub_from_addr_reg(src, 2)
 
-    if --self.rw(cnt): self.clr_v
-    else: self.set_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt): self.clr_v()
+    else: self.set_v()
 
 def ZBB_ssN0_1001_0000_rrrr_ddN0_x000(self):
 
@@ -6223,15 +6263,16 @@ def ZBB_ssN0_1001_0000_rrrr_ddN0_x000(self):
 
     sub_from_addr_reg(dst, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
-        self.clr_z
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
+        self.clr_z()
         if cc == 0: self.pc -= 4
 
 
     else:
-        self.set_v
-        self.set_z
+        self.set_v()
+        self.set_z()
 
 
 
@@ -6250,83 +6291,83 @@ def ZBB_ssN0_1010_0000_rrrr_ddN0_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -6336,8 +6377,9 @@ def ZBB_ssN0_1010_0000_rrrr_ddN0_cccc(self):
 
     sub_from_addr_reg(dst, 2)
 
-    if --self.rw(cnt): self.clr_v
-    else: self.set_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt): self.clr_v()
+    else: self.set_v()
 
 def ZBB_ssN0_1100_0000_rrrr_dddd_cccc(self):
 
@@ -6354,83 +6396,83 @@ def ZBB_ssN0_1100_0000_rrrr_dddd_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -6438,8 +6480,9 @@ def ZBB_ssN0_1100_0000_rrrr_dddd_cccc(self):
 
     sub_from_addr_reg(src, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
         if not (self.fcw & F_Z): self.pc -= 4
 
 
@@ -6460,83 +6503,83 @@ def ZBB_ssN0_1110_0000_rrrr_ddN0_cccc(self):
     _sw = cc
 
     if _sw == 0:
-        if self.cc(0): self.set_z
-    else: self.clr_z
+        if self.cc(0): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 1:
-        if self.cc(1): self.set_z
-    else: self.clr_z
+        if self.cc(1): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 2:
-        if self.cc(2): self.set_z
-    else: self.clr_z
+        if self.cc(2): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 3:
-        if self.cc(3): self.set_z
-    else: self.clr_z
+        if self.cc(3): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 4:
-        if self.cc(4): self.set_z
-    else: self.clr_z
+        if self.cc(4): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 5:
-        if self.cc(5): self.set_z
-    else: self.clr_z
+        if self.cc(5): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 6:
-        if self.cc(6): self.set_z
-    else: self.clr_z
+        if self.cc(6): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 7:
-        if self.cc(7): self.set_z
-    else: self.clr_z
+        if self.cc(7): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 8:
-        if self.cc(8): self.set_z
-    else: self.clr_z
+        if self.cc(8): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 9:
-        if self.cc(9): self.set_z
-    else: self.clr_z
+        if self.cc(9): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 10:
-        if self.cc(10): self.set_z
-    else: self.clr_z
+        if self.cc(10): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 11:
-        if self.cc(11): self.set_z
-    else: self.clr_z
+        if self.cc(11): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 12:
-        if self.cc(12): self.set_z
-    else: self.clr_z
+        if self.cc(12): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 13:
-        if self.cc(13): self.set_z
-    else: self.clr_z
+        if self.cc(13): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 14:
-        if self.cc(14): self.set_z
-    else: self.clr_z
+        if self.cc(14): self.set_z()
+    else: self.clr_z()
 
 
     if _sw == 15:
-        if self.cc(15): self.set_z
-    else: self.clr_z
+        if self.cc(15): self.set_z()
+    else: self.clr_z()
 
 
 
@@ -6546,8 +6589,9 @@ def ZBB_ssN0_1110_0000_rrrr_ddN0_cccc(self):
 
     sub_from_addr_reg(dst, 2)
 
-    if --self.rw(cnt):
-        self.clr_v
+    self.set_rw(cnt, self.rw(cnt) - 1)
+    if self.rw(cnt):
+        self.clr_v()
         if not (self.fcw & F_Z): self.pc -= 4
 
 
@@ -6567,7 +6611,7 @@ def ZBC_aaaa_bbbb(self):
 
     self.clr_zs
 
-    if not self.rb(b): self.set_z
+    if not self.rb(b): self.set_z()
     elif self.rb(b) & S08: self.set_s
 
 def ZBD_dddd_imm4(self):
@@ -6592,7 +6636,7 @@ def ZBE_aaaa_bbbb(self):
 
     self.clr_zs
 
-    if not self.rb(b): self.set_z
+    if not self.rb(b): self.set_z()
     elif self.rb(b) & S08: self.set_s
 
 def ZBF_imm8(self):
