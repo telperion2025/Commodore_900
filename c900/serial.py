@@ -2,7 +2,7 @@
 
 class SerialMux:
     def __init__(self):
-        self.key_state = 1  # start with '1' key available
+        self.key_state = 0  # no key (automatic boot)
         self.pending_key = None
         self.status_reads = 0
 
