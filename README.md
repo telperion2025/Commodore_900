@@ -29,9 +29,11 @@ Coherent 0.7.3 (Z8000 port) boots from a disk image to a multi-user shell prompt
 
 ## ROM and disk-image policy
 
-ROM and disk images are stored in this repository **purely for development** of this emulator.
+ROM and disk images are stored in this repository **purely for development** of this emulator. This policy exists because **actual ROMs are necessary to develop quickly and to test fidelity** — against a machine with no other reference implementation, only the real dumps can answer "is the emulator right".
 
 - The **Coherent 0.7.3 disk images** derive from Mark Williams Coherent, open-sourced in 2015 under BSD-3-Clause; the provenance of the C900-specific 0.7.3 port against that release is tracked as an open item.
 - The **Commodore/MOS boot ROM dumps** remain Commodore copyright; they are committed here as a development-only exception scoped to this repo, not a claim of abandonware status.
+
+**Synthetic-alternative mandate:** wherever possible, synthetic (reverse-engineered, clean-room) ROM and disk images are to be created as alternatives, validated against the real dumps. The real dumps remain the conformance oracle; the synthetic versions make routine development and testing independent of the copyrighted material.
 
 If you hold rights to an image and object to its presence, please open an issue and it will be removed promptly.
