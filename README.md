@@ -8,17 +8,18 @@ Part of the [Pre1990_computer_history](https://github.com/telperion2025/Pre1990_
 
 The C900 is a **recorded exception** to two campaign rules (see campaign `docs/03-methodology.md` §3.10):
 
-1. **Z8001 core provenance.** The campaign default is from-scratch, clean-room cores. The C900's Z8001 core is a **Python port of MAME's Z8000 core (BSD-3-Clause, credited in `cpu/_ops.py`)**. Rationale: the Z8000 has no public conformance corpus (no ZEX equivalent), the machine exists only as ~50 prototypes, and a ported behavioural baseline is the fastest route to a booting machine. Condition attached: the port must pass a Z8000 instruction conformance suite before ROM-level debugging is trusted, and translated-opcode bugs (six found already) are fixed in the port, not patched around in ROM execution.
+1. **Z8001 core provenance.** The campaign default is from-scratch, clean-room cores. An initial **Python port of MAME's Z8000 core (BSD-3-Clause, credited in `c900/cpu/_ops.py`)** was used as a behavioural bootstrap. As of milestone 1 the **primary core is from scratch** (`c900/cpu/z8001_native.py`): its instruction encodings are derived from the MAME decode table (credited, `c900/cpu/opmap.json`), and its conformance suite passes 101/101. The MAME port is retained as a differential reference only.
 2. **ROM and disk images in-repo.** The campaign default (`§3.6`) is that copyrighted ROMs are never committed. The C900 repo stores ROM and disk images **for development only**, as an exception scoped to this machine.
 
 ## Status
 
-🚧 Tier 1 in progress — Z8001 core implemented (MAME BSD-3 port, 411 instruction handlers), boot ROM runs but does not reach "K OK" yet (see [docs/03-debug-notes.md](docs/03-debug-notes.md)).
+🚧 Tier 1 — milestone 1 complete: the **from-scratch Z8001 native core** (`c900/cpu/z8001_native.py`, Python stdlib only) passes its conformance suite (101/101 checks, see [docs/04-conformance-suite.md](docs/04-conformance-suite.md)). The earlier MAME BSD-3 port (`c900/cpu/z8001.py` + `_ops.py`) is retained as a differential reference but is no longer the primary core. The boot ROM runs on the ported core but does not reach "K OK" yet (see [docs/03-debug-notes.md](docs/03-debug-notes.md)).
 
 - [x] Research dossier ([docs/01-research-dossier.md](docs/01-research-dossier.md))
 - [x] Emulation specification ([docs/02-emulation-spec.md](docs/02-emulation-spec.md))
-- [x] Z8001 core (Python port of MAME's Z8000, ~411 ops)
-- [ ] Z8000 instruction conformance suite (precondition for trusting ROM-level debug)
+- [x] Z8001 core — from-scratch native core (primary), MAME port demoted to differential reference
+- [x] Z8000 instruction conformance suite ([tests/test_z8001_conformance.py](tests/test_z8001_conformance.py), 101 checks green)
+- [ ] Boot ROM on the native core
 - [ ] MMU (Z8010) full translation
 - [ ] Device models (6545 console, WD1003 HDD, FDC, serial)
 - [ ] Coherent 0.7.3 boot

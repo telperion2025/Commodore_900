@@ -1,0 +1,2162 @@
+"""Z8001 CPU core — from-scratch implementation for the Commodore 900 emulator.
+
+House doctrine: clean-room semantics written against the Zilog Z8000 CPU
+Technical Manual (March 1981) and cross-checked against the BSD-3-Clause MAME
+Z8000 core (credit: Juergen Buchmueller, Ernesto Corvi), which is used as the
+behavioural reference where the manual scan is ambiguous.  The instruction
+ENCODINGS (opcode bit layouts) are hardware facts; they are driven from
+opmap.json (generated from the MAME opcode table) by a generic form decoder
+that reads the MAME handler-name layout spec (nibble tokens in sequence:
+word1 NIB2, NIB3, then word2 NIB0..NIB3, then trailing fetched operands).
+
+Tier 1: functional / instruction-accurate; no cycle timing.
+Unimplemented families raise MachineError (visible, never silent) — the house
+rule: never guess hardware.
+
+Memory conventions (project-wide):
+- words stored big-endian (matches MAME z8000 and the repo's ROM loader)
+- segmented addresses: linear = (seg & 0x7F) << 16 | offset
+- non-segmented data accesses use the PC's segment
+"""
+
+import json
+import os
+
+# ------------------------------------------------------------------ flags
+
+F_C = 0x0080
+F_Z = 0x0040
+F_S = 0x0020
+F_PV = 0x0010
+F_DA = 0x0008
+F_H = 0x0004
+
+F_SEG = 0x8000
+F_SN = 0x4000
+F_EPU = 0x2000
+F_VIE = 0x1000
+F_NVIE = 0x0800
+
+FLAG_MASK4 = F_C | F_Z | F_S | F_PV   # setflg/resflg/comflg operate on these
+
+TRAP_RESERVED = 1
+TRAP_PRIVILEGED = 2
+TRAP_SYSCALL = 3
+TRAP_BREAKPOINT = 4
+TRAP_EPU = 5
+
+
+class MachineError(Exception):
+    """Visible error: unimplemented or invalid machine behaviour."""
+
+
+def s8(v):
+    v &= 0xFF
+    return v - 0x100 if v & 0x80 else v
+
+
+def s16(v):
+    v &= 0xFFFF
+    return v - 0x10000 if v & 0x8000 else v
+
+
+def s32(v):
+    return v - 0x100000000 if v & 0x80000000 else v
+
+
+def s64(v):
+    return v - 0x10000000000000000 if v & (1 << 63) else v
+
+
+def parity_even(v):
+    return bin(v & 0xFF).count('1') % 2 == 0
+
+
+# ================================================================== form
+# The MAME handler name is a complete layout spec, e.g.
+#   Z41_ssN0_dddd_addr        word1: src(base) in NIB2, dst in NIB3; DA/X addr
+#   Z1C_ssN0_0001_0000_dddd_0000_nmin1
+#                             word1: src in NIB2, 0001 in NIB3;
+#                             word2: dst in NIB1, count-1 in NIB3
+# Token kinds:
+#   dddd/ddN0/ssss/ssN0/aaaa/rrrr : register nibbles ('N' = indirect pair flag)
+#   cccc : condition code nibble
+#   imm4 / imm4m1 / nmin1 : in-word nibble constants (value, value+1, value+1)
+#   imm1or2 : count 1 or 2 selected by bit 1 of the same nibble
+#   4 hex digits : fixed bits
+# Trailing tokens (always last, fetched in order after any register words):
+#   imm8 imm16 imm32 addr
+
+
+class Form:
+    __slots__ = ('handler', 'fields', 'maxnib', 'trailing')
+
+    def __init__(self, handler):
+        self.handler = handler
+        self.fields = {}      # letter -> (nibpos, has_N)
+        self.trailing = []    # operand kinds: 'imm8','imm16','imm32','addr'
+        # Prefix hex nibbles occupy the TOP of word1 (bits 12-15, 8-11...).
+        # c.nib() positions count from the LSB (pos 3 = bits 0-3), so the
+        # first token sits at pos == number of prefix nibbles: 2 for Z8D/ZB3/
+        # ZA1-style prefixes, 1 for ZC/ZE/ZD/ZF-style single-nibble prefixes.
+        nib = len(handler.split('_')[0][1:])
+        for tok in handler.split('_')[1:]:
+            if tok in ('imm8', 'imm16', 'imm32', 'addr'):
+                # Fetched operands are NOT part of the nibble layout; all
+                # remaining tokens are trailing too (they always come last).
+                self.trailing.append(tok)
+                continue
+            elif tok in ('dddd', 'ssss', 'aaaa', 'rrrr'):
+                self.fields[tok[0]] = (nib, False)
+            elif tok in ('ddN0', 'ssN0'):
+                self.fields[tok[0]] = (nib, True)
+            elif tok in ('cccc',):
+                self.fields['c'] = (nib, False)
+            elif tok in ('imm4', 'imm4m1', 'nmin1', 'imm1or2'):
+                self.fields.setdefault('x', []).append((tok, nib))
+            else:
+                pass  # fixed nibble / specials (dsp7 etc.) — checked by mnem
+            nib += 1
+        self.maxnib = nib - 1
+
+
+# ================================================================== core
+
+class Z8001Native:
+    MEM_SIZE = 8 << 20
+
+    def __init__(self, mem=None, opmap_path=None):
+        self.mem = mem if mem is not None else bytearray(self.MEM_SIZE)
+        self.regs = [0] * 16
+        self.fcw = F_SEG | F_SN
+        self.pc = 0
+        self.pc_b15 = 0
+        self.addr_b15 = 0
+        self.refresh = 0
+        self.psapseg = 0
+        self.psapoff = 0
+        self.nspseg = 0
+        self.nspoff = 0
+        self.halt = False
+        self.trap_req = 0
+        self.io_read_b = lambda mode, addr: 0
+        self.io_read_w = lambda mode, addr: 0
+        self.io_write_b = lambda mode, addr, val: None
+        self.io_write_w = lambda mode, addr, val: None
+        self.step_count = 0
+        self._table = _build_table(opmap_path)
+        self._forms = {}
+
+    # ---------------------------------------------------------- registers
+
+    def rb(self, n):
+        n &= 15
+        r = n & 7
+        return (self.regs[r] >> 8) & 0xFF if n < 8 else self.regs[r] & 0xFF
+
+    def set_rb(self, n, v):
+        n &= 15
+        r = n & 7
+        v &= 0xFF
+        if n < 8:
+            self.regs[r] = (self.regs[r] & 0x00FF) | (v << 8)
+        else:
+            self.regs[r] = (self.regs[r] & 0xFF00) | v
+
+    def rw(self, n):
+        return self.regs[n & 15]
+
+    def set_rw(self, n, v):
+        self.regs[n & 15] = v & 0xFFFF
+
+    def rl(self, n):
+        n &= 0xE
+        return (self.regs[n] << 16) | self.regs[n + 1]
+
+    def set_rl(self, n, v):
+        n &= 0xE
+        self.regs[n] = (v >> 16) & 0xFFFF
+        self.regs[n + 1] = v & 0xFFFF
+
+    def rq(self, n):
+        n &= 0xC
+        return ((self.regs[n] << 48) | (self.regs[n + 1] << 32) |
+                (self.regs[n + 2] << 16) | self.regs[n + 3])
+
+    def set_rq(self, n, v):
+        n &= 0xC
+        v &= 0xFFFFFFFFFFFFFFFF
+        for i in range(4):
+            self.regs[n + i] = (v >> (48 - 16 * i)) & 0xFFFF
+
+    def seg_mode(self):
+        return bool(self.fcw & F_SEG)
+
+    def sys_mode(self):
+        return bool(self.fcw & F_SN)
+
+    # ---------------------------------------------------------- memory
+
+    def _adj(self, addr):
+        a = addr & 0x7FFFFF
+        if not self.seg_mode():
+            return ((a & 0xFFFF) | (self.pc & 0x7F0000)) & 0x7FFFFF
+        return a
+
+    def rd_b(self, addr):
+        return self.mem[self._adj(addr)]
+
+    def rd_w(self, addr):
+        a = self._adj(addr) & 0x7FFFFE
+        return (self.mem[a] << 8) | self.mem[a + 1]
+
+    def rd_l(self, addr):
+        return (self.rd_w(addr) << 16) | self.rd_w(self.addr_add(addr, 2))
+
+    def wr_b(self, addr, v):
+        self.mem[self._adj(addr)] = v & 0xFF
+
+    def wr_w(self, addr, v):
+        a = self._adj(addr) & 0x7FFFFE
+        v &= 0xFFFF
+        self.mem[a] = v >> 8
+        self.mem[a + 1] = v & 0xFF
+
+    def wr_l(self, addr, v):
+        self.wr_w(addr, (v >> 16) & 0xFFFF)
+        self.wr_w(self.addr_add(addr, 2), v & 0xFFFF)
+
+    @staticmethod
+    def addr_add(addr, d):
+        return (addr & 0xFFFF0000) | ((addr + d) & 0xFFFF)
+
+    @staticmethod
+    def addr_sub(addr, d):
+        return (addr & 0xFFFF0000) | ((addr - d) & 0xFFFF)
+
+    def addr_from_reg(self, reg):
+        if self.seg_mode():
+            a = self.rl(reg)
+            return ((a & 0x7F000000) >> 8) | (a & 0xFFFF)
+        return self.rw(reg)
+
+    def addr_to_reg(self, reg, addr):
+        """Store a linear address into a register pair (LDA etc.)."""
+        if self.seg_mode():
+            self.set_rw(reg & 0xE, (((addr & 0x7F0000) << 8) & 0xFF000000 >> 16) | 0)
+            # seg in even word high byte, offset in odd word:
+            self.set_rw(reg & 0xE, ((addr & 0x7F0000) << 8) >> 16)
+            self.set_rw((reg & 0xE) | 1, addr & 0xFFFF)
+        else:
+            self.set_rw(reg, addr)
+
+    def add_to_addr_reg(self, reg, d):
+        if self.seg_mode():
+            reg |= 1
+        self.set_rw(reg, (self.rw(reg) + d) & 0xFFFF)
+
+    def sub_from_addr_reg(self, reg, d):
+        if self.seg_mode():
+            reg |= 1
+        self.set_rw(reg, (self.rw(reg) - d) & 0xFFFF)
+
+    def sp_reg(self):
+        return 14 if self.seg_mode() else 15
+
+    # ---------------------------------------------------------- code fetch
+
+    def _advance(self, n=2):
+        if self.seg_mode():
+            self.pc = (self.pc & ~0xFFFF) | ((self.pc + n) & 0xFFFF)
+        else:
+            self.pc = (self.pc + n) & 0x7FFFFF
+
+    def fetch_w(self):
+        a = self.pc & 0x7FFFFF
+        w = (self.mem[a] << 8) | self.mem[a + 1]
+        self._advance(2)
+        return w
+
+    def fetch_addr(self):
+        """Immediate address operand (MAME get_addr_operand)."""
+        seg = self.fetch_w()
+        if self.seg_mode():
+            self.addr_b15 = (seg >> 15) & 1
+            if seg & 0x8000:
+                return ((seg & 0x7F00) << 8) | self.fetch_w()
+            return ((seg & 0x7F00) << 8) | (seg & 0xFF)
+        return seg
+
+    # ---------------------------------------------------------- pc helpers
+
+    def set_pc(self, addr):
+        if self.seg_mode():
+            self.pc = addr & 0x7FFFFF
+        else:
+            self.pc = (self.pc & 0xFFFF0000) | (addr & 0xFFFF)
+
+    def set_pc_long(self, segaddr):
+        self.pc_b15 = (segaddr >> 31) & 1
+        self.pc = (((segaddr & 0x7F000000) >> 8) | (segaddr & 0xFFFF)) & 0x7FFFFF
+
+    def set_pc_reg(self, reg):
+        if self.seg_mode():
+            self.set_pc_long(self.rl(reg))
+        else:
+            self.set_pc(self.rw(reg))
+
+    def set_pc_addr(self, addr):
+        if self.seg_mode():
+            self.pc_b15 = self.addr_b15
+        self.set_pc(addr)
+
+    def make_seg_pc(self, addr):
+        return (((addr & 0x7F0000) << 8) | (0x80000000 if self.pc_b15 else 0)
+                | (addr & 0xFFFF))
+
+    # ---------------------------------------------------------- conditions
+
+    def cc(self, n):
+        c = bool(self.fcw & F_C)
+        z = bool(self.fcw & F_Z)
+        s = bool(self.fcw & F_S)
+        v = bool(self.fcw & F_PV)
+        return (False, v != s, z or (v != s), z or c, v, s, z, c,
+                True, v == s, (not z) and (v == s), (not z) and (not c),
+                not v, not s, not z, not c)[n & 15]
+
+    # ---------------------------------------------------------- flag kernels
+
+    def _zs(self, res, bits, mask):
+        res &= mask
+        if res == 0:
+            self.fcw |= F_Z
+        elif res & (1 << (bits - 1)):
+            self.fcw |= F_S
+
+    def _zsp(self, res):
+        res &= 0xFF
+        if res == 0:
+            self.fcw |= F_Z
+        elif res & 0x80:
+            self.fcw |= F_S
+        if parity_even(res):
+            self.fcw |= F_PV
+
+    def k_add(self, d, v, mask, bits, byte, cin=0):
+        r = d + v + cin
+        res = r & mask
+        self.fcw &= ~(F_C | F_Z | F_S | F_PV | F_H | F_DA)
+        self._zs(res, bits, mask)
+        if r > mask:
+            self.fcw |= F_C
+        if (~(d ^ v)) & (d ^ res) & (1 << (bits - 1)):
+            self.fcw |= F_PV
+        if byte:
+            self.fcw |= F_DA
+            if (res & 15) < (d & 15) or ((res & 15) == (d & 15) and (v & 15) and cin):
+                self.fcw |= F_H
+        return res
+
+    def k_sub(self, d, v, mask, bits, byte, cin=0):
+        r = d - v - cin
+        res = r & mask
+        self.fcw &= ~(F_C | F_Z | F_S | F_PV | F_H | F_DA)
+        self._zs(res, bits, mask)
+        if r < 0:
+            self.fcw |= F_C
+        if (d ^ v) & (d ^ res) & (1 << (bits - 1)):
+            self.fcw |= F_PV
+        if byte:
+            self.fcw |= F_DA
+            if (res & 15) > (d & 15) or ((res & 15) == (d & 15) and (v & 15) and cin):
+                self.fcw |= F_H
+        return res
+
+    def k_logic(self, res, mask, bits, byte):
+        res &= mask
+        self.fcw &= ~(F_Z | F_S | F_PV)
+        if byte:
+            self._zsp(res)
+        else:
+            self._zs(res, bits, mask)
+        return res
+
+    def k_inc(self, d, v, mask, bits):
+        res = (d + v) & mask
+        self.fcw &= ~(F_Z | F_S | F_PV)
+        self._zs(res, bits, mask)
+        if (~(d ^ v)) & (d ^ res) & (1 << (bits - 1)):
+            self.fcw |= F_PV
+        return res
+
+    def k_dec(self, d, v, mask, bits):
+        res = (d - v) & mask
+        self.fcw &= ~(F_Z | F_S | F_PV)
+        self._zs(res, bits, mask)
+        if (d ^ v) & (d ^ res) & (1 << (bits - 1)):
+            self.fcw |= F_PV
+        return res
+
+    def k_neg(self, d, mask, bits):
+        res = (-d) & mask
+        self.fcw &= ~(F_C | F_Z | F_S | F_PV)
+        self._zs(res, bits, mask)
+        if res:
+            self.fcw |= F_C
+        if res == (mask >> 1) + 1:
+            self.fcw |= F_PV
+        return res
+
+    def k_test(self, res, mask, bits, byte):
+        self.fcw &= ~(F_Z | F_S | F_PV)
+        if byte:
+            self._zsp(res)
+        else:
+            self._zs(res & mask, bits, mask)
+
+    # ---------------------------------------------------------- stack
+
+    def pushw(self, val):
+        # MAME PUSHW: the OFFSET word of the pair is pre-decremented
+        # (r15 when segmented SP=r14, r15 itself when non-segmented).
+        sp = self.sp_reg()
+        off = (sp | 1) if self.seg_mode() else sp
+        self.set_rw(off, (self.rw(off) - 2) & 0xFFFF)
+        self.wr_w(self.addr_from_reg(sp & 0xE), val)
+
+    def popw(self):
+        sp = self.sp_reg()
+        val = self.rd_w(self.addr_from_reg(sp & 0xE))
+        off = (sp | 1) if self.seg_mode() else sp
+        self.set_rw(off, (self.rw(off) + 2) & 0xFFFF)
+        return val
+
+    def pushl(self, val):
+        self.pushw(val & 0xFFFF)
+        self.pushw((val >> 16) & 0xFFFF)
+
+    def popl(self):
+        hi = self.popw()
+        lo = self.popw()
+        return (hi << 16) | lo
+
+    def push_pc(self):
+        if self.seg_mode():
+            self.pushl(self.make_seg_pc(self.pc))
+        else:
+            self.pushw(self.pc)
+
+    # ---------------------------------------------------------- fcw / traps
+
+    def change_fcw(self, fcw):
+        fcw &= 0xFFFF
+        if (fcw ^ self.fcw) & F_SN:
+            t = self.rw(15)
+            self.set_rw(15, self.nspoff)
+            self.nspoff = t
+        if fcw & F_SN:
+            if not (self.fcw & F_SN) or ((fcw ^ self.fcw) & F_SEG):
+                t = self.rw(14)
+                self.set_rw(14, self.nspseg)
+                self.nspseg = t
+        elif (self.fcw & F_SN) and (self.fcw & F_SEG):
+            t = self.rw(14)
+            self.set_rw(14, self.nspseg)
+            self.nspseg = t
+        self.fcw = fcw
+
+    def field_trap(self):
+        """Architectural trap: push FCW + PC on system stack, load from PSA."""
+        self.pushw(self.fcw)
+        self.push_pc()
+        psa = ((self.psapseg & 0x7F) << 16) | (self.psapoff & 0xFF00)
+        new_fcw = self.rd_w(psa)
+        new_pc = self.rd_l(self.addr_add(psa, 2))
+        self.change_fcw(new_fcw)
+        self.set_pc_long(new_pc)
+        self.trap_req = 0
+
+    def _priv(self):
+        if not self.sys_mode():
+            self.trap_req = TRAP_PRIVILEGED
+            return True
+        return False
+
+    # ---------------------------------------------------------- step
+
+    def reset(self):
+        self.regs = [0] * 16
+        self.change_fcw(self.rd_w(0))
+        self.set_pc_long(self.rd_l(4))
+        self.halt = False
+        self.trap_req = 0
+
+    def step(self):
+        if self.halt:
+            return 0
+        self.step_count += 1
+        start = self.pc
+        op = self.fetch_w()
+        entry = self._table[op]
+        if entry is None:
+            self.pc = start
+            self.trap_req = TRAP_RESERVED
+            return 1
+        mnem, form = entry
+        try:
+            fn = _IMPL[mnem]
+        except KeyError:
+            raise MachineError(
+                'Z8001Native: unimplemented family %r at %06x (op %04x, form %s)'
+                % (mnem, start, op, form.handler))
+        fn(self, op, form)
+        if self.trap_req == TRAP_PRIVILEGED:
+            self.pc = start  # privileged trap PC = instruction start
+        return 1
+
+    def run(self, n):
+        for _ in range(n):
+            if not self.step():
+                break
+
+    # ---------------------------------------------------------- decode aids
+
+    def nib(self, words, pos):
+        """Nibble value: words[0]=opcode word, words[1]=second word ..."""
+        w = words[pos // 4]
+        return (w >> (4 * (3 - pos % 4))) & 15
+
+
+# ================================================================= table
+
+def _build_table(opmap_path=None):
+    if opmap_path is None:
+        opmap_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                  'opmap.json')
+    with open(opmap_path) as f:
+        raw = json.load(f)
+    table = [None] * 65536
+    if isinstance(raw, dict) and 'runs' in raw:
+        # compact run-length form: {"handlers": [[name, mnem], ...],
+        #  "runs": [[start, count, handler_idx], ...]}
+        for start, count, idx in raw['runs']:
+            handler, mnem = raw['handlers'][idx]
+            base = mnem.split()[0].lower().rstrip(',')
+            form = Form(handler)
+            for op in range(start, start + count):
+                table[op] = (base, form)
+    elif isinstance(raw, dict) and 'handlers' in raw:
+        # compact form: {"handlers": [[name, mnem], ...], "ops": [idx| -1]}
+        handlers = raw['handlers']
+        for op, idx in enumerate(raw['ops']):
+            if idx < 0:
+                continue
+            handler, mnem = handlers[idx][0], handlers[idx][1]
+            if handler == 'zinvalid' or not mnem:
+                continue
+            base = mnem.split()[0].lower().rstrip(',')
+            table[op] = (base, Form(handler))
+    else:
+        for k, entry in raw.items():
+            handler, mnem = entry[0], entry[1]
+            op = int(k)
+            if handler == 'zinvalid' or not mnem:
+                continue
+            base = mnem.split()[0].lower().rstrip(',')
+            table[op] = (base, Form(handler))
+    return table
+
+
+_IMPL = {}
+
+
+def _I(*names):
+    def deco(fn):
+        for n in names:
+            _IMPL[n] = fn
+        return fn
+    return deco
+
+
+# ================================================================= helpers
+# Operand resolution driven by the Form plan. words[0] is the opcode word;
+# additional words are fetched lazily as the plan demands.
+
+_SIZE = {'b': (0xFF, 8, True), 'w': (0xFFFF, 16, False),
+         'l': (0xFFFFFFFF, 32, False), 'q': (0xFFFFFFFFFFFFFFFF, 64, False)}
+_GET = 'bwlq'
+_REGFN = {'b': 'rb', 'w': 'rw', 'l': 'rl', 'q': 'rq'}
+
+
+def _fetch_words(c, form, words):
+    """Fetch the extra instruction words the plan's register fields need."""
+    need = form.maxnib // 4
+    while len(words) <= need:
+        words.append(c.fetch_w())
+
+
+def _rd(c, size, addr):
+    return (c.rd_b, c.rd_w, c.rd_l, c.rq)[_GET.index(size)](addr)
+
+
+def _wr(c, size, addr, v):
+    (c.wr_b, c.wr_w, c.wr_l, lambda a, v: None)[_GET.index(size)](addr, v)
+
+
+def _greg(c, size, n):
+    return getattr(c, _REGFN[size])(n)
+
+
+def _sreg(c, size, n, v):
+    getattr(c, 'set_' + _REGFN[size])(n, v)
+
+
+def _src_value(c, op, form, words, size):
+    """Resolve a two-operand ALU/LD source per the plan.
+    Returns (value, mem_addr_or_None) where mem_addr is set when the source
+    was memory (used by read-modify-write dst forms)."""
+    _fetch_words(c, form, words)
+    if 'imm' in form.handler or form.trailing:
+        for t in form.trailing:
+            if t == 'imm8':
+                return c.fetch_w() & 0xFF, None
+            if t == 'imm16':
+                return c.fetch_w(), None
+            if t == 'imm32':
+                return (c.fetch_w() << 16) | c.fetch_w(), None
+            if t == 'addr':
+                addr = c.fetch_addr()
+                if 's' in form.fields and form.fields['s'][1]:
+                    base = c.nib(words, form.fields['s'][0])
+                    addr = c.addr_add(addr, c.rw(base))
+                return _rd(c, size, addr), addr
+    if 's' in form.fields:
+        pos, isN = form.fields['s']
+        reg = c.nib(words, pos)
+        if isN:
+            addr = c.addr_from_reg(reg)
+            return _rd(c, size, addr), addr
+        return _greg(c, size, reg), None
+    raise MachineError('no source in form %s' % form.handler)
+
+
+# ================================================================= ALU
+
+_ALU = {
+    'add': lambda c, d, v, m, b, by: c.k_add(d, v, m, b, by),
+    'adc': None,  # filled below (needs carry-in)
+    'sub': lambda c, d, v, m, b, by: c.k_sub(d, v, m, b, by),
+    'sbc': None,
+    'cp': None,
+    'and': lambda c, d, v, m, b, by: c.k_logic(d & v, m, b, by),
+    'or': lambda c, d, v, m, b, by: c.k_logic(d | v, m, b, by),
+    'xor': lambda c, d, v, m, b, by: c.k_logic(d ^ v, m, b, by),
+}
+
+
+def _alu(c, op, form, base, size, writeback=True):
+    mask, bits, byte = _SIZE[size]
+    words = [op]
+    src, _ = _src_value(c, op, form, words, size)
+    dpos, dN = form.fields['d']
+    dst = c.nib(words, dpos)
+    d = _greg(c, size, dst)
+    if base == 'adc':
+        res = c.k_add(d, src, mask, bits, byte, cin=1 if c.fcw & F_C else 0)
+    elif base == 'sbc':
+        res = c.k_sub(d, src, mask, bits, byte, cin=1 if c.fcw & F_C else 0)
+    elif base == 'cp':
+        c.k_sub(d, src, mask, bits, byte)
+        return
+    else:
+        res = _ALU[base](c, d, src, mask, bits, byte)
+    if writeback:
+        _sreg(c, size, dst, res)
+
+
+@_I('addb')
+def i_addb(c, op, f):
+    _alu(c, op, f, 'add', 'b')
+
+
+@_I('add')
+def i_add(c, op, f):
+    _alu(c, op, f, 'add', 'w')
+
+
+@_I('addl')
+def i_addl(c, op, f):
+    _alu(c, op, f, 'add', 'l')
+
+
+@_I('adcb')
+def i_adcb(c, op, f):
+    _alu(c, op, f, 'adc', 'b')
+
+
+@_I('adc')
+def i_adc(c, op, f):
+    _alu(c, op, f, 'adc', 'w')
+
+
+@_I('subb')
+def i_subb(c, op, f):
+    _alu(c, op, f, 'sub', 'b')
+
+
+@_I('sub')
+def i_sub(c, op, f):
+    _alu(c, op, f, 'sub', 'w')
+
+
+@_I('subl')
+def i_subl(c, op, f):
+    _alu(c, op, f, 'sub', 'l')
+
+
+@_I('sbcb')
+def i_sbcb(c, op, f):
+    _alu(c, op, f, 'sbc', 'b')
+
+
+@_I('sbc')
+def i_sbc(c, op, f):
+    _alu(c, op, f, 'sbc', 'w')
+
+
+@_I('cpb')
+def i_cpb(c, op, f):
+    if 'ddN0' in f.handler and 'imm8' in f.handler:
+        # cpb @rd,imm8 : compare memory with immediate
+        mask, bits, byte = _SIZE['b']
+        reg = (op >> 4) & 15
+        a = c.addr_from_reg(reg)
+        c.k_sub(c.rd_b(a), c.fetch_w() & 0xFF, mask, bits, True)
+    else:
+        _alu(c, op, f, 'cp', 'b')
+
+
+@_I('cp')
+def i_cp(c, op, f):
+    if 'ddN0' in f.handler and 'imm16' in f.handler:
+        mask, bits, byte = _SIZE['w']
+        reg = (op >> 4) & 15
+        a = c.addr_from_reg(reg)
+        c.k_sub(c.rd_w(a), c.fetch_w(), mask, bits, False)
+    else:
+        _alu(c, op, f, 'cp', 'w')
+
+
+@_I('cpl')
+def i_cpl(c, op, f):
+    _alu(c, op, f, 'cp', 'l')
+
+
+@_I('andb')
+def i_andb(c, op, f):
+    _alu(c, op, f, 'and', 'b')
+
+
+@_I('and')
+def i_and(c, op, f):
+    _alu(c, op, f, 'and', 'w')
+
+
+@_I('orb')
+def i_orb(c, op, f):
+    _alu(c, op, f, 'or', 'b')
+
+
+@_I('or')
+def i_or(c, op, f):
+    _alu(c, op, f, 'or', 'w')
+
+
+@_I('xorb')
+def i_xorb(c, op, f):
+    _alu(c, op, f, 'xor', 'b')
+
+
+@_I('xor')
+def i_xor(c, op, f):
+    _alu(c, op, f, 'xor', 'w')
+
+
+# ================================================================= LD
+
+def _ld(c, op, f, size):
+    """LD/LDB/LDL, all forms.
+
+    Form shapes (from opmap):
+      ZA1_ssss_dddd               rd,rs          (reg move; s=NIB2, d=NIB3)
+      Z21_0000_dddd_imm16         rd,imm16       (load immediate)
+      Z2F_ddN0_ssss               @rd,rs         (store indirect)
+      Z0D_ddN0_0101_imm16         @rd,imm16      (store immediate indirect)
+      Z61_0000_dddd_addr          rd,addr        (load DA)
+      Z61_ssN0_dddd_addr          rd,addr(rs)    (load X: addr + RW(base))
+      Z6F_0000_ssss_addr          addr,rs        (store DA)
+      Z6F_ddN0_ssss_addr          addr(rd),rs    (store X)
+      Z4D_0000_0101_addr_imm16    addr,imm16     (store imm to DA)
+      Z4D_ddN0_0101_addr_imm16    addr(rd),imm16
+      Z4E_ddN0_ssN0_addr          addr(rd),rbs   (store X, value = plain reg)
+      Z30_ssN0_dddd_imm16         rd,rs(idx16)   (load: pair + idx16)
+      Z33_ddN0_ssss_imm16         rd(idx16),rs   (store: pair + idx16)
+      Z71_ssN0_dddd_0000_xxxx…   rd,rs(rx)      (load: pair + RW(rx))
+      Z73_ddN0_ssss_0000_xxxx…    rd(rx),rs      (store: pair + RW(rx))
+    """
+    words = [op]
+    _fetch_words(c, f, words)
+    d = f.fields.get('d')
+    s = f.fields.get('s')
+    trail = f.trailing
+
+    if trail == ['imm8'] or trail == ['imm16'] or trail == ['imm32']:
+        # immediate load (rd,imm) OR store-indirect (@rd,imm) OR
+        # indexed forms where the reg nibble carries the N flag
+        if d and d[1] and s is not None:
+            # store rd(idx16),rs : value from s, addr = pair(d) + idx16
+            idx = c.fetch_w()
+            addr = c.addr_add(c.addr_from_reg(c.nib(words, d[0])), idx)
+            _wr(c, size, addr, _greg(c, size, c.nib(words, s[0])))
+        elif d and d[1]:   # ld @rd,imm : store immediate to pair memory
+            val = (c.fetch_w() if trail[0] != 'imm32'
+                   else ((c.fetch_w() << 16) | c.fetch_w()))
+            if trail[0] == 'imm8':
+                val &= 0xFF
+            _wr(c, size, c.addr_from_reg(c.nib(words, d[0])), val)
+        elif s and s[1]:  # rd,rs(idx16)
+            base = c.nib(words, s[0])
+            idx = c.fetch_w()
+            reg = c.nib(words, d[0])
+            _sreg(c, size, reg,
+                  _rd(c, size, c.addr_add(c.addr_from_reg(base), idx)))
+        else:             # rd,imm
+            if trail[0] == 'imm32':
+                val = (c.fetch_w() << 16) | c.fetch_w()
+            elif trail[0] == 'imm8':
+                val = c.fetch_w() & 0xFF
+            else:
+                val = c.fetch_w()
+            _sreg(c, size, c.nib(words, d[0]), val)
+        return
+
+    if 'addr' in trail:
+        addr = c.fetch_addr()
+        if d and d[1]:
+            # store X: addr(rd) — value from s (plain reg) or trailing imm
+            addr = c.addr_add(addr, c.rw(c.nib(words, d[0])))
+            if 'imm16' in trail or 'imm8' in trail:
+                val = c.fetch_w()
+                if 'imm8' in trail:
+                    val &= 0xFF
+            else:
+                val = _greg(c, size, c.nib(words, s[0]))
+            _wr(c, size, addr, val)
+        elif 'imm16' in trail or 'imm8' in trail:
+            # store DA: addr,imm — no register fields at all
+            val = c.fetch_w()
+            if 'imm8' in trail:
+                val &= 0xFF
+            _wr(c, size, addr, val)
+        elif s and s[1]:
+            # load X: addr(rs)
+            addr = c.addr_add(addr, c.rw(c.nib(words, s[0])))
+            _sreg(c, size, c.nib(words, d[0]), _rd(c, size, addr))
+        elif d is None and s is not None:
+            # store DA: addr,rs
+            _wr(c, size, addr, _greg(c, size, c.nib(words, s[0])))
+        elif d is not None:
+            # load DA: rd,addr
+            _sreg(c, size, c.nib(words, d[0]), _rd(c, size, addr))
+        else:
+            raise MachineError('ld addr form %s' % f.handler)
+        return
+
+    if 'xxxx' in f.handler:
+        # register-indexed: word2 = 0000 xxxx 0000 0000, index reg in NIB1
+        idx_reg = c.nib(words, 5)
+        index = c.rw(idx_reg)
+        if s and s[1]:    # rd,rs(rx): load
+            base = c.nib(words, s[0])
+            _sreg(c, size, c.nib(words, d[0]),
+                  _rd(c, size, c.addr_add(c.addr_from_reg(base), index)))
+        elif d and d[1]:  # rd(rx),rs: store
+            base = c.nib(words, d[0])
+            _wr(c, size, c.addr_add(c.addr_from_reg(base), index),
+                _greg(c, size, c.nib(words, s[0])))
+        else:
+            raise MachineError('ld rx form %s' % f.handler)
+        return
+
+    # no trailing operand: reg/IR forms
+    if s is None:
+        raise MachineError('ld form %s' % f.handler)
+    if d and d[1]:      # @rd,rs : store indirect
+        _wr(c, size, c.addr_from_reg(c.nib(words, d[0])),
+            _greg(c, size, c.nib(words, s[0])))
+    elif s[1]:          # rd,@rs : load indirect
+        _sreg(c, size, c.nib(words, d[0]),
+              _rd(c, size, c.addr_from_reg(c.nib(words, s[0]))))
+    else:               # rd,rs : register move
+        _sreg(c, size, c.nib(words, d[0]),
+              _greg(c, size, c.nib(words, s[0])))
+
+
+@_I('ldb')
+def i_ldb(c, op, f):
+    _ld(c, op, f, 'b')
+
+
+@_I('ld')
+def i_ld(c, op, f):
+    _ld(c, op, f, 'w')
+
+
+@_I('ldl')
+def i_ldl(c, op, f):
+    _ld(c, op, f, 'l')
+
+
+@_I('ldk')
+def i_ldk(c, op, f):
+    # ldk rd,imm4 : MAME GET_DST(NIB2)=dst, GET_IMM4(NIB3)=value
+    c.set_rw((op >> 4) & 15, op & 15)
+
+
+@_I('ldar')
+def i_ldar(c, op, f):
+    # ldar prd,dsp16 : PC-relative segmented address into pair
+    dsp = s16(c.fetch_w())
+    c.addr_to_reg(op & 15, c.addr_add(c.pc, dsp))
+
+
+@_I('ldr')
+def i_ldr(c, op, f):
+    # ldr rd,dsp16 / ldr dsp16,rs : PC-relative word load or store
+    dsp = s16(c.fetch_w())
+    a = c.addr_add(c.pc, dsp)
+    if 'ssss' in f.handler:      # store form: reg holds the value
+        c.wr_w(a, c.rw(op & 15))
+    else:
+        c.set_rw(op & 15, c.rd_w(a))
+
+
+@_I('ldrb')
+def i_ldrb(c, op, f):
+    dsp = s16(c.fetch_w())
+    a = c.addr_add(c.pc, dsp)
+    if 'ssss' in f.handler:
+        c.wr_b(a, c.rb(op & 15))
+    else:
+        c.set_rb(op & 15, c.rd_b(a))
+
+
+@_I('ldrl')
+def i_ldrl(c, op, f):
+    dsp = s16(c.fetch_w())
+    a = c.addr_add(c.pc, dsp)
+    if 'ssss' in f.handler:
+        c.wr_l(a, c.rl(op & 15))
+    else:
+        c.set_rl(op & 15, c.rd_l(a))
+
+
+@_I('lda')
+def i_lda(c, op, f):
+    words = [op]
+    _fetch_words(c, f, words)
+    dpos, dN = f.fields['d']
+    dst = c.nib(words, dpos)
+    if 'imm16' in f.handler:
+        # lda prd,rs(idx16)
+        spos, _ = f.fields['s']
+        src = c.nib(words, spos)
+        idx = s16(c.fetch_w())
+        if c.seg_mode():
+            c.set_rl(dst, c.rl(src))
+        else:
+            c.set_rw(dst, c.rw(src))
+        c.add_to_addr_reg(dst, idx)
+    elif 'xxxx' in f.handler:
+        # lda prd,rs(rx) : index register in word2 NIB1
+        spos, _ = f.fields['s']
+        src = c.nib(words, spos)
+        idx_reg = c.nib(words, 5)
+        index = c.rw(idx_reg)
+        if c.seg_mode():
+            c.set_rl(dst, c.rl(src))
+        else:
+            c.set_rw(dst, c.rw(src))
+        c.add_to_addr_reg(dst, index)
+    elif 'addr' in f.trailing:
+        addr = c.fetch_addr()
+        if 's' in f.fields and f.fields['s'][1]:
+            base = c.nib(words, f.fields['s'][0])
+            addr = c.addr_add(addr, c.rw(base))
+        c.addr_to_reg(dst, addr)
+    else:
+        raise MachineError('lda form %s' % f.handler)
+
+
+@_I('ldm')
+def i_ldm(c, op, f):
+    words = [op, c.fetch_w()]
+    # word2: 0000 dddd 0000 nmin1
+    # MAME: GET_DST(OP1,NIB1) = bits 8-11; GET_CNT(OP1,NIB3) = bits 0-3
+    dst = (words[1] >> 8) & 15
+    cnt = (words[1] & 15) + 1
+    if 'addr' in f.trailing:
+        addr = c.fetch_addr()
+        if 's' in f.fields and f.fields['s'][1]:
+            base = c.nib(words, f.fields['s'][0])
+            addr = c.addr_add(addr, c.rw(base))
+        while cnt:
+            c.set_rw(dst, c.rd_w(addr))
+            addr = c.addr_add(addr, 2)
+            dst = (dst + 1) & 15
+            cnt -= 1
+    elif 'ssN0' in f.handler or 'ddN0' in f.handler:
+        # ldm rd,@rs,n : src indirect pair in word1 NIB2
+        spos, _ = f.fields['s']
+        src = c.nib(words, spos)
+        addr = c.addr_from_reg(src)
+        while cnt:
+            c.set_rw(dst, c.rd_w(addr))
+            addr = c.addr_add(addr, 2)
+            dst = (dst + 1) & 15
+            cnt -= 1
+    else:
+        # ldm addr,rs,n : source regs, write to fetched address
+        spos, _ = f.fields['s']
+        src = c.nib(words, spos)
+        addr = c.fetch_addr()
+        while cnt:
+            c.wr_w(addr, c.rw(src))
+            addr = c.addr_add(addr, 2)
+            src = (src + 1) & 15
+            cnt -= 1
+
+
+# ================================================================= EX
+
+@_I('ex')
+def i_ex(c, op, f):
+    words = [op]
+    _fetch_words(c, f, words)
+    dpos, dN = f.fields['d']
+    dst = c.nib(words, dpos)
+    src, src_addr = _src_value(c, op, f, words, 'w')
+    if src_addr is None and 's' in f.fields and not f.fields['s'][1]:
+        # ex rd,rs — register/register
+        sreg = c.nib(words, f.fields['s'][0])
+        a, b = c.rw(dst), c.rw(sreg)
+        c.set_rw(dst, b)
+        c.set_rw(sreg, a)
+    else:
+        mem = c.rd_w(src_addr)
+        reg = c.rw(dst)
+        c.set_rw(dst, mem)
+        c.wr_w(src_addr, reg)
+
+
+@_I('exb')
+def i_exb(c, op, f):
+    words = [op]
+    _fetch_words(c, f, words)
+    dpos, dN = f.fields['d']
+    dst = c.nib(words, dpos)
+    src, src_addr = _src_value(c, op, f, words, 'b')
+    if src_addr is None and 's' in f.fields and not f.fields['s'][1]:
+        sreg = c.nib(words, f.fields['s'][0])
+        a, b = c.rb(dst), c.rb(sreg)
+        c.set_rb(dst, b)
+        c.set_rb(sreg, a)
+    else:
+        mem = c.rd_b(src_addr)
+        reg = c.rb(dst)
+        c.set_rb(dst, mem)
+        c.wr_b(src_addr, reg)
+
+
+# ================================================================= stack
+# PUSHW/POPW semantics (MAME): pre-decrement the pair's offset word by 2
+# (4 for long), store/load, post-increment after pop.
+
+def _push_pair_w(c, reg, val):
+    if c.seg_mode():
+        reg |= 1
+    c.set_rw(reg, (c.rw(reg) - 2) & 0xFFFF)
+    c.wr_w(c.addr_from_reg(reg & 0xE), val)
+
+
+def _push_pair_l(c, reg, val):
+    if c.seg_mode():
+        reg |= 1
+    c.set_rw(reg, (c.rw(reg) - 4) & 0xFFFF)
+    c.wr_l(c.addr_from_reg(reg & 0xE), val)
+
+
+def _pop_pair_w(c, reg):
+    val = c.rd_w(c.addr_from_reg(reg & 0xE))
+    if c.seg_mode():
+        reg |= 1
+    c.set_rw(reg, (c.rw(reg) + 2) & 0xFFFF)
+    return val
+
+
+def _pop_pair_l(c, reg):
+    val = c.rd_l(c.addr_from_reg(reg & 0xE))
+    if c.seg_mode():
+        reg |= 1
+    c.set_rw(reg, (c.rw(reg) + 4) & 0xFFFF)
+    return val
+
+
+@_I('push')
+def i_push(c, op, f):
+    """push rd,imm16 / push @rd,rs / push @rd,@rs / push @rd,addr[+X]."""
+    words = [op]
+    _fetch_words(c, f, words)
+    d = f.fields.get('d')
+    s = f.fields.get('s')
+    if 'imm16' in f.handler:
+        val = c.fetch_w()
+    elif 'addr' in f.trailing:
+        addr = c.fetch_addr()
+        if s and s[1]:
+            addr = c.addr_add(addr, c.rw(c.nib(words, s[0])))
+        val = c.rd_w(addr)
+    elif s is not None:
+        sreg = c.nib(words, s[0])
+        val = c.rd_w(c.addr_from_reg(sreg)) if s[1] else c.rw(sreg)
+    else:
+        raise MachineError('push form %s' % f.handler)
+    _push_pair_w(c, c.nib(words, d[0]), val)
+
+
+@_I('pushl')
+def i_pushl(c, op, f):
+    words = [op]
+    _fetch_words(c, f, words)
+    d = f.fields.get('d')
+    s = f.fields.get('s')
+    if 'imm32' in f.handler:
+        hi = c.fetch_w()
+        lo = c.fetch_w()
+        val = (hi << 16) | lo
+    elif 'addr' in f.trailing:
+        addr = c.fetch_addr()
+        if s and s[1]:
+            addr = c.addr_add(addr, c.rw(c.nib(words, s[0])))
+        val = c.rd_l(addr)
+    elif s is not None:
+        val = c.rl(c.nib(words, s[0]))
+    else:
+        raise MachineError('pushl form %s' % f.handler)
+    _push_pair_l(c, c.nib(words, d[0]), val)
+
+
+@_I('pop')
+def i_pop(c, op, f):
+    """pop @rs,rd / pop addr,@rs."""
+    words = [op]
+    _fetch_words(c, f, words)
+    d = f.fields.get('d')
+    s = f.fields.get('s')
+    val = _pop_pair_w(c, c.nib(words, s[0]))
+    if 'addr' in f.trailing:
+        addr = c.fetch_addr()
+        if d and d[1]:
+            addr = c.addr_add(addr, c.rw(c.nib(words, d[0])))
+        c.wr_w(addr, val)
+    else:
+        c.set_rw(c.nib(words, d[0]), val)
+
+
+@_I('popl')
+def i_popl(c, op, f):
+    words = [op]
+    _fetch_words(c, f, words)
+    d = f.fields.get('d')
+    s = f.fields.get('s')
+    val = _pop_pair_l(c, c.nib(words, s[0]))
+    if 'addr' in f.trailing:
+        addr = c.fetch_addr()
+        if d and d[1]:
+            addr = c.addr_add(addr, c.rw(c.nib(words, d[0])))
+        c.wr_l(addr, val)
+    else:
+        c.set_rl(c.nib(words, d[0]), val)
+
+
+# ================================================================= mult/div
+
+@_I('mult')
+def i_mult(c, op, f):
+    # mult rrd,rs: multiplicand is the LONG register (MAME MULTW(RL(dst),RW(src)))
+    words = [op]
+    _fetch_words(c, f, words)
+    src, _ = _src_value(c, op, f, words, 'w')
+    dst = c.nib(words, f.fields['d'][0])
+    res = s32(c.rl(dst)) * s16(src)
+    c.set_rl(dst, res & 0xFFFFFFFF)
+    c.fcw &= ~(F_C | F_Z | F_S | F_PV)
+    c._zs(res & 0xFFFFFFFF, 32, 0xFFFFFFFF)
+    if res < -0x8000 or res >= 0x8000:
+        c.fcw |= F_C
+
+
+@_I('multl')
+def i_multl(c, op, f):
+    words = [op]
+    _fetch_words(c, f, words)
+    src, _ = _src_value(c, op, f, words, 'l')
+    dst = c.nib(words, f.fields['d'][0])
+    res = s32(c.rl(dst)) * s32(src)
+    c.set_rq(dst, res & 0xFFFFFFFFFFFFFFFF)
+    c.fcw &= ~(F_C | F_Z | F_S | F_PV)
+    c._zs(res & 0xFFFFFFFFFFFFFFFF, 64, 0xFFFFFFFFFFFFFFFF)
+    if res < -0x80000000 or res >= 0x80000000:
+        c.fcw |= F_C
+
+
+def _div_generic(c, dest, val, bits, setres):
+    c.fcw &= ~(F_C | F_Z | F_S | F_PV)
+    if val == 0:
+        c.fcw |= F_Z | F_PV
+        return
+    qsign = (dest < 0) != (val < 0)
+    q = abs(dest) // abs(val)
+    rem = abs(dest) % abs(val)
+    if qsign:
+        q = -q
+    if dest < 0:
+        rem = -rem
+    lim = (1 << (bits - 1)) - 1
+    if q < -(1 << (bits - 1)) or q > lim:
+        c.fcw |= F_PV
+        half = q >> 1
+        if -(1 << (bits - 1)) <= half <= lim:
+            if q < 0:
+                c.fcw |= F_S
+            c.fcw |= F_C
+    else:
+        c._zs(q, bits, (1 << bits) - 1)
+    setres(rem, q)
+
+
+@_I('div')
+def i_div(c, op, f):
+    words = [op]
+    _fetch_words(c, f, words)
+    src, _ = _src_value(c, op, f, words, 'w')
+    dst = c.nib(words, f.fields['d'][0])
+    _div_generic(c, s32(c.rl(dst)), s16(src), 16,
+                 lambda rem, q: c.set_rl(dst, ((rem & 0xFFFF) << 16) | (q & 0xFFFF)))
+
+
+@_I('divl')
+def i_divl(c, op, f):
+    words = [op]
+    _fetch_words(c, f, words)
+    src, _ = _src_value(c, op, f, words, 'l')
+    dst = c.nib(words, f.fields['d'][0])
+    _div_generic(c, s64(c.rq(dst)), s32(src), 32,
+                 lambda rem, q: c.set_rq(
+                     dst, ((rem & 0xFFFFFFFF) << 32) | (q & 0xFFFFFFFF)))
+
+
+# ======================================================== memory-dst ops
+
+def _memdst(c, op, f, size, kernel, writeback=True):
+    """Memory-destination ops. dst = @rd pair, DA/X address, or plain
+    register (the 0x8C/0x8D register forms: com rbd, clr rd, tset rd, ...).
+    kernel(c, v) returns the new value (None for flag-only ops)."""
+    words = [op]
+    _fetch_words(c, f, words)
+    dpos, dN = f.fields['d']
+    reg = c.nib(words, dpos)
+    if not dN and 'addr' not in f.trailing:
+        # register destination (e.g. clr rd at 0x8D08)
+        v = _greg(c, size, reg)
+        r = kernel(c, v)
+        if writeback and r is not None:
+            _sreg(c, size, reg, r)
+        return
+    if dN:
+        addr = c.addr_from_reg(reg)
+    else:
+        addr = c.fetch_addr()
+        if 's' in f.fields and f.fields['s'][1]:
+            base = c.nib(words, f.fields['s'][0])
+            addr = c.addr_add(addr, c.rw(base))
+    v = _rd(c, size, addr)
+    r = kernel(c, v)
+    if writeback and r is not None:
+        _wr(c, size, addr, r)
+
+
+def _k_comb(c, v, mask, bits, byte):
+    return c.k_logic(~v & mask, mask, bits, byte)
+
+
+def _k_neg(c, v, mask, bits):
+    return c.k_neg(v, mask, bits)
+
+
+def _k_clr(c, v):
+    return 0
+
+
+def _k_test(c, v, mask, bits, byte):
+    c.k_test(v, mask, bits, byte)
+    return None
+
+
+def _k_tset(c, v, bit, mask):
+    # MAME tset: S set from the MSB, memory/register becomes ALL ONES
+    c.fcw &= ~F_S
+    if v & bit:
+        c.fcw |= F_S
+    return mask
+
+
+def _reg_memop(name, size, kernel, writeback=True):
+    def fn(c, op, f):
+        _memdst(c, op, f, size, kernel, writeback)
+    fn.__name__ = 'i_' + name
+    _IMPL[name] = fn
+
+
+_reg_memop('comb', 'b', lambda c, v: c.k_logic(~v & 0xFF, 0xFF, 8, True))
+_reg_memop('com', 'w', lambda c, v: c.k_logic(~v & 0xFFFF, 0xFFFF, 16, False))
+_reg_memop('negb', 'b', lambda c, v: c.k_neg(v, 0xFF, 8))
+_reg_memop('neg', 'w', lambda c, v: c.k_neg(v, 0xFFFF, 16))
+_reg_memop('clrb', 'b', lambda c, v: 0)
+_reg_memop('clr', 'w', lambda c, v: 0)
+_reg_memop('testb', 'b', lambda c, v: (c.k_test(v, 0xFF, 8, True), None)[1], False)
+_reg_memop('test', 'w', lambda c, v: (c.k_test(v, 0xFFFF, 16, False), None)[1], False)
+_reg_memop('testl', 'l', lambda c, v: (c.k_test(v, 0xFFFFFFFF, 32, False), None)[1], False)
+_reg_memop('tsetb', 'b', lambda c, v: _k_tset(c, v, 0x80, 0xFF))
+_reg_memop('tset', 'w', lambda c, v: _k_tset(c, v, 0x8000, 0xFFFF))
+
+
+# inc/dec — register form: reg in NIB2, count-1 in NIB3.
+# memory form: base in NIB2 (ddN0/0000), count-1 in NIB3, addr trailing.
+
+def _incdec(c, op, f, size, up):
+    mask, bits, byte = _SIZE[size]
+    reg = (op >> 4) & 15
+    cnt = (op & 15) + 1
+    words = [op]
+    _fetch_words(c, f, words)
+    dpos, dN = f.fields['d']
+    if 'addr' in f.trailing:
+        addr = c.fetch_addr()
+        if 's' in f.fields and f.fields['s'][1]:
+            base = c.nib(words, f.fields['s'][0])
+            addr = c.addr_add(addr, c.rw(base))
+        v = _rd(c, size, addr)
+        res = c.k_inc(v, cnt, mask, bits) if up else c.k_dec(v, cnt, mask, bits)
+        _wr(c, size, addr, res)
+    else:
+        v = _greg(c, size, reg)
+        res = c.k_inc(v, cnt, mask, bits) if up else c.k_dec(v, cnt, mask, bits)
+        _sreg(c, size, reg, res)
+
+
+@_I('incb')
+def i_incb(c, op, f):
+    _incdec(c, op, f, 'b', True)
+
+
+@_I('inc')
+def i_inc(c, op, f):
+    _incdec(c, op, f, 'w', True)
+
+
+@_I('decb')
+def i_decb(c, op, f):
+    _incdec(c, op, f, 'b', False)
+
+
+@_I('dec')
+def i_dec(c, op, f):
+    _incdec(c, op, f, 'w', False)
+
+
+# ================================================================= bit ops
+
+def _bitop(c, op, f, base, size):
+    """Bit numbering is LSB-based (MAME GET_BIT: 1 << (op & 15)).
+
+    Forms: bit addr,imm4 / bit addr(rd),imm4 / bit rd,imm4 / bit rd,rs
+    (rs = register holding the bit number; dst in word2 NIB1).
+    """
+    mask, bits, byte = _SIZE[size]
+    words = [op]
+    _fetch_words(c, f, words)
+    if 'addr' in f.trailing or ('imm4' in f.handler and 'ssss' not in f.handler
+                                and '0000_ssss' not in f.handler):
+        if 'addr' in f.trailing:
+            bit = op & 15
+            addr = c.fetch_addr()
+            if 's' in f.fields and f.fields['s'][1]:
+                base_reg = c.nib(words, f.fields['s'][0])
+                addr = c.addr_add(addr, c.rw(base_reg))
+            v = _rd(c, size, addr)
+            target = ('mem', addr)
+        else:
+            # ZA7-style: bit rd,imm4 — dst reg in NIB2, bit in NIB3
+            bit = op & 15
+            dst = (op >> 4) & 15
+            v = _greg(c, size, dst)
+            target = ('reg', dst)
+        bm = 1 << bit
+    else:
+        # register form: word1 NIB3 = rs (bit-number register),
+        # word2 NIB1 = dst. MAME: 1 << (RW(src) & 15)
+        sreg = c.nib(words, f.fields['s'][0])
+        bit = c.rw(sreg) & 15
+        dst = c.nib(words, f.fields['d'][0])
+        v = _greg(c, size, dst)
+        bm = 1 << bit
+        target = ('reg', dst)
+    if base == 'bit':
+        c.fcw &= ~F_Z
+        if not (v & bm):
+            c.fcw |= F_Z
+    elif base == 'res':
+        r = v & ~bm
+    else:
+        r = v | bm
+    if base != 'bit':
+        if target[0] == 'reg':
+            _sreg(c, size, target[1], r)
+        else:
+            _wr(c, size, target[1], r)
+
+
+@_I('bitb')
+def i_bitb(c, op, f):
+    _bitop(c, op, f, 'bit', 'b')
+
+
+@_I('bit')
+def i_bit(c, op, f):
+    _bitop(c, op, f, 'bit', 'w')
+
+
+@_I('resb')
+def i_resb(c, op, f):
+    _bitop(c, op, f, 'res', 'b')
+
+
+@_I('res')
+def i_res(c, op, f):
+    _bitop(c, op, f, 'res', 'w')
+
+
+@_I('setb')
+def i_setb(c, op, f):
+    _bitop(c, op, f, 'set', 'b')
+
+
+@_I('set')
+def i_set(c, op, f):
+    _bitop(c, op, f, 'set', 'w')
+
+
+# ============================================================ shifts/rotates
+
+def _shift_static(c, op, f, kind, size):
+    """Static shifts. SLL/SRL share one opcode (imm is SIGNED: negative
+    count shifts right); same for SLA/SRA, SLLB/SRLB, SLAB/SRAB,
+    SLLL/SRLL, SLAL/SRAL (MAME ZB2/ZB3 handlers)."""
+    mask, bits, byte = _SIZE[size]
+    raw = c.fetch_w()
+    cnt = s8(raw & 0xFF) if size == 'b' else s16(raw)
+    if cnt < 0:
+        cnt = -cnt
+        kind = {'sll': 'srl', 'sla': 'sra'}[kind]
+    dst = (op >> 4) & 15
+    res = _greg(c, size, dst)
+    c.fcw &= ~(F_C | F_Z | F_S | F_PV)
+    v = 0
+    cbit = 0
+    for _ in range(cnt):
+        prev = res
+        if kind in ('sll', 'sla'):
+            cbit = res & (1 << (bits - 1))
+            res = (res << 1) & mask
+        elif kind == 'srl':
+            cbit = res & 1
+            res >>= 1
+        elif kind == 'sra':
+            cbit = res & 1
+            res = (res >> 1) | (res & (1 << (bits - 1)))
+        v |= (res ^ prev) & (1 << (bits - 1))
+    c._zs(res, bits, mask)
+    if cbit:
+        c.fcw |= F_C
+    if v:
+        c.fcw |= F_PV
+    _sreg(c, size, dst, res)
+
+
+@_I('sllb')
+def i_sllb(c, op, f):
+    _shift_static(c, op, f, 'sll', 'b')
+
+
+@_I('slab')
+def i_slab(c, op, f):
+    _shift_static(c, op, f, 'sla', 'b')
+
+
+@_I('sll')
+def i_sll(c, op, f):
+    _shift_static(c, op, f, 'sll', 'w')
+
+
+@_I('sla')
+def i_sla(c, op, f):
+    _shift_static(c, op, f, 'sla', 'w')
+
+
+@_I('slll')
+def i_slll(c, op, f):
+    _shift_static(c, op, f, 'sll', 'l')
+
+
+@_I('slal')
+def i_slal(c, op, f):
+    _shift_static(c, op, f, 'sla', 'l')
+
+
+def _shift_dyn(c, op, f, kind, size):
+    """sda/sdl family: count in a word register, signed (negative reverses)."""
+    mask, bits, byte = _SIZE[size]
+    words = [op]
+    _fetch_words(c, f, words)
+    dst = c.nib(words, f.fields['d'][0])
+    cnt = s8(c.rw(c.nib(words, f.fields['s'][0])))
+    res = _greg(c, size, dst)
+    c.fcw &= ~(F_C | F_Z | F_S | F_PV)
+    v = 0
+    cbit = 0
+    for _ in range(abs(cnt)):
+        prev = res
+        if cnt > 0:
+            cbit = res & (1 << (bits - 1))
+            res = (res << 1) & mask
+        else:
+            cbit = res & 1
+            if kind == 'sda':
+                res = (res >> 1) | (res & (1 << (bits - 1)))
+            else:
+                res >>= 1
+        v |= (res ^ prev) & (1 << (bits - 1))
+    c._zs(res, bits, mask)
+    if cbit:
+        c.fcw |= F_C
+    if v:
+        c.fcw |= F_PV
+    _sreg(c, size, dst, res)
+
+
+@_I('sdab')
+def i_sdab(c, op, f):
+    _shift_dyn(c, op, f, 'sda', 'b')
+
+
+@_I('sdlb')
+def i_sdlb(c, op, f):
+    _shift_dyn(c, op, f, 'sdl', 'b')
+
+
+@_I('sda')
+def i_sda(c, op, f):
+    _shift_dyn(c, op, f, 'sda', 'w')
+
+
+@_I('sdl')
+def i_sdl(c, op, f):
+    _shift_dyn(c, op, f, 'sdl', 'w')
+
+
+@_I('sdal')
+def i_sdal(c, op, f):
+    _shift_dyn(c, op, f, 'sda', 'l')
+
+
+@_I('sdll')
+def i_sdll(c, op, f):
+    _shift_dyn(c, op, f, 'sdl', 'l')
+
+
+def _rot(c, op, f, kind, size):
+    """imm1or2 rotates: count = 1 or 2 selected by bit 1 of NIB3."""
+    mask, bits, byte = _SIZE[size]
+    cnt = 1 + ((op >> 1) & 1)
+    dst = (op >> 4) & 15
+    res = _greg(c, size, dst)
+    c.fcw &= ~(F_C | F_Z | F_S | F_PV)
+    v = 0
+    for _ in range(cnt):
+        prev = res
+        if kind == 'rl':
+            cbit = res & 1  # msb wraps to lsb; C gets original msb
+            msb = res & (1 << (bits - 1))
+            res = ((res << 1) | (1 if msb else 0)) & mask
+            if msb:
+                c.fcw |= F_C
+            else:
+                c.fcw &= ~F_C
+        elif kind == 'rlc':
+            cin = 1 if c.fcw & F_C else 0
+            msb = res & (1 << (bits - 1))
+            res = ((res << 1) | cin) & mask
+            if msb:
+                c.fcw |= F_C
+            else:
+                c.fcw &= ~F_C
+        elif kind == 'rr':
+            lsb = res & 1
+            res = (res >> 1) | (lsb << (bits - 1))
+            if lsb:
+                c.fcw |= F_C
+            else:
+                c.fcw &= ~F_C
+        else:  # rrc
+            cin = 1 if c.fcw & F_C else 0
+            lsb = res & 1
+            res = (res >> 1) | (cin << (bits - 1))
+            if lsb:
+                c.fcw |= F_C
+            else:
+                c.fcw &= ~F_C
+        v |= (res ^ prev) & (1 << (bits - 1))
+    c._zs(res, bits, mask)
+    if v:
+        c.fcw |= F_PV
+    _sreg(c, size, dst, res)
+
+
+@_I('rlb')
+def i_rlb(c, op, f):
+    _rot(c, op, f, 'rl', 'b')
+
+
+@_I('rl')
+def i_rl(c, op, f):
+    _rot(c, op, f, 'rl', 'w')
+
+
+@_I('rlcb')
+def i_rlcb(c, op, f):
+    _rot(c, op, f, 'rlc', 'b')
+
+
+@_I('rlc')
+def i_rlc(c, op, f):
+    _rot(c, op, f, 'rlc', 'w')
+
+
+@_I('rrb')
+def i_rrb(c, op, f):
+    _rot(c, op, f, 'rr', 'b')
+
+
+@_I('rr')
+def i_rr(c, op, f):
+    _rot(c, op, f, 'rr', 'w')
+
+
+@_I('rrcb')
+def i_rrcb(c, op, f):
+    _rot(c, op, f, 'rrc', 'b')
+
+
+@_I('rrc')
+def i_rrc(c, op, f):
+    _rot(c, op, f, 'rrc', 'w')
+
+
+@_I('rldb')
+def i_rldb(c, op, f):
+    # rldb rbb,rba : rotate BCD digits left between byte regs
+    a = (op >> 4) & 15
+    b = op & 15
+    tmp = c.rb(a)
+    c.set_rb(a, ((c.rb(a) << 4) | (c.rb(b) & 0x0F)) & 0xFF)
+    c.set_rb(b, (c.rb(b) & 0xF0) | (tmp >> 4))
+    c.fcw &= ~(F_Z | F_S)
+    if not c.rb(b):
+        c.fcw |= F_Z
+    elif c.rb(b) & 0x80:
+        c.fcw |= F_S
+
+
+@_I('rrdb')
+def i_rrdb(c, op, f):
+    a = (op >> 4) & 15
+    b = op & 15
+    tmp = c.rb(a)
+    c.set_rb(a, ((c.rb(a) >> 4) | (c.rb(b) << 4)) & 0xFF)
+    c.set_rb(b, (c.rb(b) & 0xF0) | (tmp & 0x0F))
+    c.fcw &= ~(F_Z | F_S)
+    if not c.rb(b):
+        c.fcw |= F_Z
+    elif c.rb(b) & 0x80:
+        c.fcw |= F_S
+
+
+# ================================================================= block
+
+def _block_move(c, op, down):
+    """ldi/ldir/ldd/lddr @rd,@rs,rr.
+
+    MAME: WRIR_W(dst, RDIR_W(src)); src/dst addr regs advance +2 (ldi)
+    or -2 (ldd); count reg decrements; when it reaches 0, V and Z are
+    set, else both cleared; repeat (pc -= 4) iff count remains and the
+    word2 cc nibble is 0 (the assembler encodes ldir with cc=0)."""
+    w2 = c.fetch_w()
+    src_reg = (op >> 4) & 15
+    cnt = (w2 >> 8) & 15
+    dst_reg = (w2 >> 4) & 15
+    cc = (w2 >> 12) & 15
+    c.wr_w(c.addr_from_reg(dst_reg), c.rd_w(c.addr_from_reg(src_reg)))
+    if down:
+        c.sub_from_addr_reg(src_reg, 2)
+        c.sub_from_addr_reg(dst_reg, 2)
+    else:
+        c.add_to_addr_reg(src_reg, 2)
+        c.add_to_addr_reg(dst_reg, 2)
+    new_cnt = (c.rw(cnt) - 1) & 0xFFFF
+    c.set_rw(cnt, new_cnt)
+    if new_cnt:
+        c.fcw &= ~(F_PV | F_Z)
+        if cc == 0:
+            c._advance(-4)
+    else:
+        c.fcw |= F_PV | F_Z
+
+
+def _block_cp(c, op, down, repeat):
+    """cpi/cpir/cpd/cpdr rd,@rs,rr,cc.
+
+    MAME: CPW(rd, RDIR_W(src)) sets C/S/PV; Z is then re-derived from
+    the cc condition; src addr reg advances +2/-2; count decrements,
+    V set when it hits 0; repeat (pc -= 4) while count nonzero and
+    Z clear (cpir/cpdr only, by encoding)."""
+    w2 = c.fetch_w()
+    src_reg = (op >> 4) & 15
+    cnt = (w2 >> 8) & 15
+    dst = (w2 >> 4) & 15
+    cc = (w2 >> 12) & 15
+    c.k_sub(c.rw(dst), c.rd_w(c.addr_from_reg(src_reg)), 0xFFFF, 16, False)
+    if c.cc(cc):
+        c.fcw |= F_Z
+    else:
+        c.fcw &= ~F_Z
+    if down:
+        c.sub_from_addr_reg(src_reg, 2)
+    else:
+        c.add_to_addr_reg(src_reg, 2)
+    new_cnt = (c.rw(cnt) - 1) & 0xFFFF
+    c.set_rw(cnt, new_cnt)
+    if new_cnt:
+        c.fcw &= ~F_PV
+        if repeat and not (c.fcw & F_Z):
+            c._advance(-4)
+    else:
+        c.fcw |= F_PV
+
+
+@_I('ldi', 'ldir', 'ldd', 'lddr')
+def i_block_move(c, op, f):
+    # word1 NIB3 sub-op: 0001 = ldi/ldir (up), 1001 = ldd/lddr (down)
+    down = '_1001_' in f.handler
+    _block_move(c, op, down)
+
+
+@_I('cpi', 'cpir', 'cpd', 'cpdr')
+def i_block_cp(c, op, f):
+    # word1 NIB3 sub-op: 0000 cpi, 0100 cpir, 1000 cpd, 1100 cpdr
+    down = '_1000_' in f.handler or '_1100_' in f.handler
+    repeat = '_0100_' in f.handler or '_1100_' in f.handler
+    _block_cp(c, op, down, repeat)
+
+
+# ================================================================= control
+
+@_I('jr')
+def i_jr(c, op, f):
+    # disp8 is SIGNED and word-scaled (MAME GET_DSP8: dsp8 * 2)
+    cond = (op >> 8) & 15
+    dsp = s8(op & 0xFF) * 2
+    if c.cc(cond):
+        c.set_pc(c.addr_add(c.pc, dsp))
+
+
+@_I('djnz')
+def i_djnz(c, op, f):
+    # disp7 is unsigned, BACKWARD only (MAME: addr_sub(pc, 2*dsp7));
+    # the decrement does NOT touch the flags
+    d = (op >> 8) & 15
+    dsp = 2 * (op & 0x7F)
+    v = (c.rw(d) - 1) & 0xFFFF
+    c.set_rw(d, v)
+    if v != 0:
+        c.set_pc(c.addr_sub(c.pc, dsp))
+
+
+@_I('dbjnz')
+def i_dbjnz(c, op, f):
+    d = (op >> 8) & 15
+    dsp = 2 * (op & 0x7F)
+    v = (c.rb(d) - 1) & 0xFF
+    c.set_rb(d, v)
+    if v != 0:
+        c.set_pc(c.addr_sub(c.pc, dsp))
+
+
+@_I('calr')
+def i_calr(c, op, f):
+    # MAME convention (exec + dasm agree): bit11 clear -> dsp = -2*d
+    # (backward); bit11 set -> dsp = 4096 - 2*(d & 2047) (forward).
+    # NOTE: this is NOT plain two's-complement; flagged [C] in
+    # 04-conformance-suite.md pending verification against real hardware.
+    d = op & 0xFFF
+    if d & 0x800:
+        dsp = 0x1000 - 2 * (d & 0x7FF)
+    else:
+        dsp = -2 * (d & 0x7FF)
+    c.push_pc()
+    c.set_pc(c.addr_add(c.pc, dsp))
+
+
+@_I('jp')
+def i_jp(c, op, f):
+    words = [op]
+    _fetch_words(c, f, words)
+    cond = c.nib(words, f.fields['c'][0])
+    if not c.cc(cond):
+        return
+    if 'addr' in f.trailing:
+        addr = c.fetch_addr()
+        if 's' in f.fields and f.fields['s'][1]:
+            base = c.nib(words, f.fields['s'][0])
+            addr = c.addr_add(addr, c.rw(base))
+        c.set_pc_addr(addr)
+    else:
+        # jp cc,rd
+        dpos, dN = f.fields['d']
+        c.set_pc_reg(c.nib(words, dpos))
+
+
+@_I('call')
+def i_call(c, op, f):
+    words = [op]
+    _fetch_words(c, f, words)
+    if 'addr' in f.trailing:
+        addr = c.fetch_addr()
+        if 's' in f.fields and f.fields['s'][1]:
+            base = c.nib(words, f.fields['s'][0])
+            addr = c.addr_add(addr, c.rw(base))
+        c.push_pc()
+        c.set_pc_addr(addr)
+    else:
+        # call @rd
+        dpos, dN = f.fields['d']
+        c.push_pc()
+        c.set_pc_reg(c.nib(words, dpos))
+
+
+@_I('ret')
+def i_ret(c, op, f):
+    cond = op & 15
+    if c.cc(cond):
+        if c.seg_mode():
+            c.set_pc_long(c.popl())
+        else:
+            c.set_pc(c.popw())
+
+
+@_I('iret')
+def i_iret(c, op, f):
+    if c._priv():
+        return
+    if c.seg_mode():
+        c.set_pc_long(c.popl())
+    else:
+        c.set_pc(c.popw())
+    c.change_fcw(c.popw())
+
+
+@_I('halt')
+def i_halt(c, op, f):
+    if c._priv():
+        return
+    c.halt = True
+
+
+@_I('nop')
+def i_nop(c, op, f):
+    pass
+
+
+@_I('sc')
+def i_sc(c, op, f):
+    c.trap_req = TRAP_SYSCALL
+
+
+@_I('bpt')
+def i_bpt(c, op, f):
+    c.trap_req = TRAP_BREAKPOINT
+
+
+# ================================================================= flags
+
+@_I('setflg')
+def i_setflg(c, op, f):
+    c.fcw |= op & FLAG_MASK4
+
+
+@_I('resflg')
+def i_resflg(c, op, f):
+    c.fcw &= ~(op & FLAG_MASK4)
+
+
+@_I('comflg')
+def i_comflg(c, op, f):
+    c.fcw ^= op & FLAG_MASK4
+
+
+@_I('tcc')
+def i_tcc(c, op, f):
+    # MAME ZAF: destination is only written when the condition is TRUE,
+    # and it is an OR with 1 (bit 0 set), not an assignment.
+    cond = op & 15
+    d = (op >> 4) & 15
+    if c.cc(cond):
+        c.set_rw(d, c.rw(d) | 1)
+
+
+@_I('tccb')
+def i_tccb(c, op, f):
+    cond = op & 15
+    d = (op >> 4) & 15
+    if c.cc(cond):
+        c.set_rb(d, c.rb(d) | 1)
+
+
+# ================================================================= system
+
+@_I('ldctl')
+def i_ldctl(c, op, f):
+    if c._priv():
+        return
+    ctrl = op & 7
+    reg = (op >> 4) & 15
+    if op & 0x0008:   # ldctl ctrl,rs (write)
+        v = c.rw(reg)
+        if ctrl == 2:
+            c.change_fcw(v)
+        elif ctrl == 3:
+            c.refresh = v
+        elif ctrl == 4:
+            c.psapseg = v
+        elif ctrl == 5:
+            c.psapoff = (c.psapoff & ~0xFF00) | (v & 0xFF00)
+        elif ctrl == 6:
+            c.nspseg = v
+        elif ctrl == 7:
+            c.nspoff = v
+    else:             # ldctl rd,ctrl (read)
+        if ctrl == 2:
+            v = c.fcw
+        elif ctrl == 3:
+            v = c.refresh
+        elif ctrl == 4:
+            v = c.psapseg
+        elif ctrl == 5:
+            v = c.psapoff & 0xFF00
+        elif ctrl == 6:
+            v = c.nspseg
+        elif ctrl == 7:
+            v = c.nspoff
+        else:
+            v = 0
+        c.set_rw(reg, v)
+
+
+@_I('ldctlb')
+def i_ldctlb(c, op, f):
+    if c._priv():
+        return
+    reg = (op >> 4) & 15
+    if op & 0x0008:   # ldctlb flags,rbd
+        c.fcw = (c.fcw & 0xFF00) | (c.rb(reg) & 0xFC)
+    else:             # ldctlb rbd,flags
+        c.set_rb(reg, c.fcw & 0xFC)
+
+
+@_I('ldps')
+def i_ldps(c, op, f):
+    # MAME Z39: segmented: fcw = word at addr+2, pc = LONG at addr+4;
+    # non-segmented: fcw = word at addr, pc = word at addr+2.
+    if c._priv():
+        return
+    a = c.addr_from_reg((op >> 4) & 15)
+    if c.seg_mode():
+        new_fcw = c.rd_w(c.addr_add(a, 2))
+        c.change_fcw(new_fcw)
+        c.set_pc_long(c.rd_l(c.addr_add(a, 4)))
+    else:
+        new_fcw = c.rd_w(a)
+        c.change_fcw(new_fcw)
+        c.set_pc(c.rd_w(c.addr_add(a, 2)))
+
+
+@_I('di')
+def i_di(c, op, f):
+    if c._priv():
+        return
+    i2 = (op >> 4) & 3
+    if i2 & 1:
+        c.fcw &= ~F_NVIE
+    if i2 & 2:
+        c.fcw &= ~F_VIE
+
+
+@_I('ei')
+def i_ei(c, op, f):
+    if c._priv():
+        return
+    i2 = (op >> 4) & 3
+    if i2 & 1:
+        c.fcw |= F_NVIE
+    if i2 & 2:
+        c.fcw |= F_VIE
+
+
+# ================================================================= misc
+
+@_I('extsb')
+def i_extsb(c, op, f):
+    d = (op >> 4) & 15
+    c.set_rw(d, s8(c.rb(d)) & 0xFFFF)
+
+
+@_I('exts')
+def i_exts(c, op, f):
+    d = (op >> 4) & 15
+    c.set_rl(d, s16(c.rw(d)) & 0xFFFFFFFF)
+
+
+@_I('extsl')
+def i_extsl(c, op, f):
+    d = (op >> 4) & 15
+    c.set_rq(d, s32(c.rl(d)) & 0xFFFFFFFFFFFFFFFF)
+
+
+@_I('dab')
+def i_dab(c, op, f):
+    # [C] textbook Z8000 decimal-adjust; MAME DAB not yet cross-checked
+    d = (op >> 4) & 15
+    v = c.rb(d)
+    c.fcw &= ~(F_C | F_Z | F_S)
+    if c.fcw & F_H or (v & 0x0F) > 9:
+        v += 6
+    if c.fcw & F_C or (v >> 4) > 9:
+        v += 0x60
+        c.fcw |= F_C
+    v &= 0xFF
+    c._zs(v, 8, 0xFF)
+    c.set_rb(d, v)
+
+
+# ================================================================= I/O
+
+def _io(c, op, f, is_in, size, special):
+    """I/O forms:
+      Z3B/Z3A_dddd_0100_imm16  in/inb rd,imm16      (dst at NIB2)
+      Z3B/Z3A_ssss_0110_imm16  out/outb imm16,rs    (src at NIB2)
+      Z3B/Z3A_dddd_0101_imm16  sin/sinb            (special I/O)
+      Z3B/Z3A_ssss_0111_imm16  sout/soutb
+      Z3D/Z3C_ssss_dddd        in/inb rd,@rs        (port in rs, dst NIB3)
+      Z3F/Z3E_dddd_ssss        out/outb @rd,rs      (port pair rd, src NIB3)
+    """
+    mode = 1 if special else 0
+    words = [op]
+    if f.trailing:                       # imm16 port operand
+        port = c.fetch_w()
+        key = 'd' if is_in else 's'
+        reg = c.nib(words, f.fields[key][0])
+    else:                                  # register-indirect port
+        if is_in:
+            port = c.rw(c.nib(words, f.fields['s'][0]))
+            reg = c.nib(words, f.fields['d'][0])
+        else:
+            port = c.rw(c.nib(words, f.fields['d'][0]))
+            reg = c.nib(words, f.fields['s'][0])
+    if is_in:
+        v = c.io_read_b(mode, port) if size == 'b' else c.io_read_w(mode, port)
+        (c.set_rb if size == 'b' else c.set_rw)(reg, v)
+    else:
+        v = c.rb(reg) if size == 'b' else c.rw(reg)
+        if size == 'b':
+            c.io_write_b(mode, port, v)
+        else:
+            c.io_write_w(mode, port, v)
+
+
+@_I('in')
+def i_in(c, op, f):
+    if c._priv():
+        return
+    _io(c, op, f, True, 'w', False)
+
+
+@_I('inb')
+def i_inb(c, op, f):
+    if c._priv():
+        return
+    _io(c, op, f, True, 'b', False)
+
+
+@_I('out')
+def i_out(c, op, f):
+    if c._priv():
+        return
+    _io(c, op, f, False, 'w', False)
+
+
+@_I('outb')
+def i_outb(c, op, f):
+    if c._priv():
+        return
+    _io(c, op, f, False, 'b', False)
+
+
+@_I('sin')
+def i_sin(c, op, f):
+    _io(c, op, f, True, 'w', True)
+
+
+@_I('sinb')
+def i_sinb(c, op, f):
+    _io(c, op, f, True, 'b', True)
+
+
+@_I('sout')
+def i_sout(c, op, f):
+    _io(c, op, f, False, 'w', True)
+
+
+@_I('soutb')
+def i_soutb(c, op, f):
+    _io(c, op, f, False, 'b', True)
