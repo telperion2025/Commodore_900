@@ -346,14 +346,20 @@ class Z8001Native:
     def k_add(self, d, v, mask, bits, byte, cin=0):
         r = d + v + cin
         res = r & mask
-        self.fcw &= ~(F_C | F_Z | F_S | F_PV | F_H | F_DA)
+        # MAME ADDW/ADDL: CLR_CZSV (H, DA untouched; byte-only flags)
+        if byte:
+            self.fcw &= ~(F_C | F_Z | F_S | F_PV | F_H | F_DA)
+        else:
+            self.fcw &= ~(F_C | F_Z | F_S | F_PV)
         self._zs(res, bits, mask)
         if r > mask:
             self.fcw |= F_C
         if (~(d ^ v)) & (d ^ res) & (1 << (bits - 1)):
             self.fcw |= F_PV
         if byte:
-            self.fcw |= F_DA
+            # MAME ADDB/ADCB: CLR_DA (DAB adjusts subtraction only);
+            # SUBB/SBCB: SET_DA.
+            self.fcw &= ~F_DA
             if (res & 15) < (d & 15) or ((res & 15) == (d & 15) and (v & 15) and cin):
                 self.fcw |= F_H
         return res
@@ -361,7 +367,11 @@ class Z8001Native:
     def k_sub(self, d, v, mask, bits, byte, cin=0):
         r = d - v - cin
         res = r & mask
-        self.fcw &= ~(F_C | F_Z | F_S | F_PV | F_H | F_DA)
+        # MAME SUBW/SUBL: CLR_CZSV (H, DA untouched; byte-only flags)
+        if byte:
+            self.fcw &= ~(F_C | F_Z | F_S | F_PV | F_H | F_DA)
+        else:
+            self.fcw &= ~(F_C | F_Z | F_S | F_PV)
         self._zs(res, bits, mask)
         if r < 0:
             self.fcw |= F_C
@@ -374,11 +384,14 @@ class Z8001Native:
         return res
 
     def k_logic(self, res, mask, bits, byte):
+        # MAME ANDW/ORW/XORW/COMW: CLR_ZS only (PV and C, H untouched);
+        # byte forms ANDB/ORB/XORB/COMB: CLR_ZSP + parity (CHK_XXXB_ZSP).
         res &= mask
-        self.fcw &= ~(F_Z | F_S | F_PV)
         if byte:
+            self.fcw &= ~(F_Z | F_S | F_PV)
             self._zsp(res)
         else:
+            self.fcw &= ~(F_Z | F_S)
             self._zs(res, bits, mask)
         return res
 
@@ -409,27 +422,30 @@ class Z8001Native:
         return res
 
     def k_test(self, res, mask, bits, byte):
-        self.fcw &= ~(F_Z | F_S | F_PV)
+        # MAME TESTB: CLR_ZSP + parity; TESTW/TESTL: CLR_ZS only.
         if byte:
+            self.fcw &= ~(F_Z | F_S | F_PV)
             self._zsp(res)
         else:
+            self.fcw &= ~(F_Z | F_S)
             self._zs(res & mask, bits, mask)
 
     # ---------------------------------------------------------- stack
 
     def pushw(self, val):
-        # MAME PUSHW: the OFFSET word of the pair is pre-decremented
-        # (r15 when segmented SP=r14, r15 itself when non-segmented).
+        # MAME PUSHW(SP): segmented -> ADD_ALIGNED16(RW(SP|1), -2), store
+        # via WRIR_W(SP) = addr_from_reg(14); non-segmented ->
+        # ADD_ALIGNED16(RW(15), -2), store via addr_from_reg(15) = RW(15).
         sp = self.sp_reg()
         off = (sp | 1) if self.seg_mode() else sp
-        self.set_rw(off, (self.rw(off) - 2) & 0xFFFF)
-        self.wr_w(self.addr_from_reg(sp & 0xE), val)
+        self.set_rw(off, (self.rw(off) - 2 - (self.rw(off) & 1)) & 0xFFFF)
+        self.wr_w(self.addr_from_reg(sp), val)
 
     def popw(self):
         sp = self.sp_reg()
-        val = self.rd_w(self.addr_from_reg(sp & 0xE))
+        val = self.rd_w(self.addr_from_reg(sp))
         off = (sp | 1) if self.seg_mode() else sp
-        self.set_rw(off, (self.rw(off) + 2) & 0xFFFF)
+        self.set_rw(off, (self.rw(off) + 2 - (self.rw(off) & 1)) & 0xFFFF)
         return val
 
     def pushl(self, val):
@@ -655,8 +671,60 @@ _ALU = {
 }
 
 
+def _k_cp(c, d, v, mask, bits):
+    """MAME CPB/CPW/CPL: CLR_CZSV, set ZS, borrow-C, overflow-V.
+    H and DA are NOT touched."""
+    r = d - v
+    res = r & mask
+    c.fcw &= ~(F_C | F_Z | F_S | F_PV)
+    c._zs(res, bits, mask)
+    if r < 0:
+        c.fcw |= F_C
+    if (d ^ v) & (d ^ res) & (1 << (bits - 1)):
+        c.fcw |= F_PV
+
+
 def _alu(c, op, form, base, size, writeback=True):
     mask, bits, byte = _SIZE[size]
+    if base == 'cp' and 'addr' in form.trailing:
+        # all cp with direct-address operands:
+        #   cpb addr,imm8      Z4C_0000_0001_addr_imm8 (mem - imm)
+        #   cp  addr,imm16     Z4D_0000_0001_addr_imm16 (mem - imm)
+        #   cpb addr(rd),imm8  Z4C_ddN0_0001_addr_imm8  (mem[addr+RW(dst)] - imm)
+        #   cp  addr(rd),imm16 Z4D_ddN0_0001_addr_imm16
+        #   cpb rbd,addr       Z4A_0000_dddd_addr (reg - mem)
+        #   cpb rbd,addr(rs)   Z4A_ssN0_dddd_addr (reg - mem[addr+RW(src)])
+        words = [op]
+        _fetch_words(c, form, words)
+        addr = c.fetch_addr()
+        dfield = form.fields.get('d')
+        sfield = form.fields.get('s')
+        if sfield and sfield[1]:
+            addr = c.addr_add(addr, c.rw(c.nib(words, sfield[0])))
+        elif dfield and dfield[1]:
+            addr = c.addr_add(addr, c.rw(c.nib(words, dfield[0])))
+        if 'imm8' in form.trailing or 'imm16' in form.trailing:
+            src = c.fetch_w()
+            if 'imm8' in form.trailing:
+                src &= 0xFF
+            d = _rd(c, size, addr)
+        else:
+            d = _greg(c, size, c.nib(words, dfield[0]))
+            src = _rd(c, size, addr)
+        _k_cp(c, d, src, mask, bits)
+        return
+    if 'd' not in form.fields:
+        # direct-address cp form: cpb addr,imm8 / cp addr,imm16
+        # (MAME Z4C/Z4D_0000_0001_addr_imm*: GET_ADDR then GET_IMMx,
+        #  compare memory against the immediate, no writeback).
+        addr = c.fetch_addr()
+        if 'imm8' in form.trailing:
+            src = c.fetch_w() & 0xFF
+        else:
+            src = c.fetch_w()
+        d = _rd(c, size, addr)
+        _k_cp(c, d, src, mask, bits)
+        return
     words = [op]
     src, _ = _src_value(c, op, form, words, size)
     dpos, dN = form.fields['d']
@@ -667,7 +735,7 @@ def _alu(c, op, form, base, size, writeback=True):
     elif base == 'sbc':
         res = c.k_sub(d, src, mask, bits, byte, cin=1 if c.fcw & F_C else 0)
     elif base == 'cp':
-        c.k_sub(d, src, mask, bits, byte)
+        _k_cp(c, d, src, mask, bits)
         return
     else:
         res = _ALU[base](c, d, src, mask, bits, byte)
@@ -727,23 +795,29 @@ def i_sbc(c, op, f):
 
 @_I('cpb')
 def i_cpb(c, op, f):
-    if 'ddN0' in f.handler and 'imm8' in f.handler:
-        # cpb @rd,imm8 : compare memory with immediate
+    if f.handler == 'Z0C_ddN0_0001_imm8':
+        # cpb @rd,imm8 ONLY: compare memory with immediate
+        # (MAME CPB: no H/DA touch)
         mask, bits, byte = _SIZE['b']
         reg = (op >> 4) & 15
         a = c.addr_from_reg(reg)
-        c.k_sub(c.rd_b(a), c.fetch_w() & 0xFF, mask, bits, True)
+        d = c.rd_b(a)
+        v = c.fetch_w() & 0xFF
+        _k_cp(c, d, v, mask, bits)
     else:
         _alu(c, op, f, 'cp', 'b')
 
 
 @_I('cp')
 def i_cp(c, op, f):
-    if 'ddN0' in f.handler and 'imm16' in f.handler:
+    if f.handler == 'Z0D_ddN0_0001_imm16':
+        # cp @rd,imm16 ONLY (MAME CPW: no H/DA touch)
         mask, bits, byte = _SIZE['w']
         reg = (op >> 4) & 15
         a = c.addr_from_reg(reg)
-        c.k_sub(c.rd_w(a), c.fetch_w(), mask, bits, False)
+        d = c.rd_w(a)
+        v = c.fetch_w()
+        _k_cp(c, d, v, mask, bits)
     else:
         _alu(c, op, f, 'cp', 'w')
 
@@ -811,6 +885,11 @@ def _ld(c, op, f, size):
     s = f.fields.get('s')
     trail = f.trailing
 
+    if f.handler == 'ZC_dddd_imm8':
+        # ldb rbd,imm8: immediate embedded in the LOW BYTE of word1
+        # (MAME ZC_dddd_imm8: GET_IMM8(0); RB(dst) = imm8)
+        c.set_rb(c.nib(words, d[0]), op & 0xFF)
+        return
     if trail == ['imm8'] or trail == ['imm16'] or trail == ['imm32']:
         # immediate load (rd,imm) OR store-indirect (@rd,imm) OR
         # indexed forms where the reg nibble carries the N flag
@@ -991,10 +1070,16 @@ def i_lda(c, op, f):
         c.add_to_addr_reg(dst, index)
     elif 'addr' in f.trailing:
         addr = c.fetch_addr()
+        # Z76_ssN0_dddd_addr lda prd,addr(rs): MAME saves RW(src) FIRST
+        # (dst may equal src), stores the RAW address, THEN adds the saved
+        # RW(src) to the destination address register (uint16 addend).
+        base = None
         if 's' in f.fields and f.fields['s'][1]:
             base = c.nib(words, f.fields['s'][0])
-            addr = c.addr_add(addr, c.rw(base))
+            temp = c.rw(base)
         c.addr_to_reg(dst, addr)
+        if base is not None:
+            c.add_to_addr_reg(dst, temp)
     else:
         raise MachineError('lda form %s' % f.handler)
 
@@ -1084,32 +1169,48 @@ def i_exb(c, op, f):
 # (4 for long), store/load, post-increment after pop.
 
 def _push_pair_w(c, reg, val):
+    # MAME PUSHW: ADD_ALIGNED16(RW(dst | 1), -2) segmented / RW(dst), -2
+    # otherwise, THEN WRIR_W via addr_from_reg(dst) (RL pair seg mode).
+    # MAME ADD_ALIGNED16(x, v): x += v - (x & 1) — word-aligns an odd SP
     if c.seg_mode():
-        reg |= 1
-    c.set_rw(reg, (c.rw(reg) - 2) & 0xFFFF)
-    c.wr_w(c.addr_from_reg(reg & 0xE), val)
+        sp = c.rw(reg | 1)
+        c.set_rw(reg | 1, (sp - 2 - (sp & 1)) & 0xFFFF)
+    else:
+        sp = c.rw(reg)
+        c.set_rw(reg, (sp - 2 - (sp & 1)) & 0xFFFF)
+    c.wr_w(c.addr_from_reg(reg), val)
 
 
 def _push_pair_l(c, reg, val):
+    # MAME ADD_ALIGNED16(x, v): x += v - (x & 1) — word-aligns an odd SP
     if c.seg_mode():
-        reg |= 1
-    c.set_rw(reg, (c.rw(reg) - 4) & 0xFFFF)
-    c.wr_l(c.addr_from_reg(reg & 0xE), val)
+        sp = c.rw(reg | 1)
+        c.set_rw(reg | 1, (sp - 4 - (sp & 1)) & 0xFFFF)
+    else:
+        sp = c.rw(reg)
+        c.set_rw(reg, (sp - 4 - (sp & 1)) & 0xFFFF)
+    c.wr_l(c.addr_from_reg(reg), val)
 
 
 def _pop_pair_w(c, reg):
-    val = c.rd_w(c.addr_from_reg(reg & 0xE))
+    val = c.rd_w(c.addr_from_reg(reg))
     if c.seg_mode():
-        reg |= 1
-    c.set_rw(reg, (c.rw(reg) + 2) & 0xFFFF)
+        sp = c.rw(reg | 1)
+        c.set_rw(reg | 1, (sp + 2 - (sp & 1)) & 0xFFFF)
+    else:
+        sp = c.rw(reg)
+        c.set_rw(reg, (sp + 2 - (sp & 1)) & 0xFFFF)
     return val
 
 
 def _pop_pair_l(c, reg):
-    val = c.rd_l(c.addr_from_reg(reg & 0xE))
+    val = c.rd_l(c.addr_from_reg(reg))
     if c.seg_mode():
-        reg |= 1
-    c.set_rw(reg, (c.rw(reg) + 4) & 0xFFFF)
+        sp = c.rw(reg | 1)
+        c.set_rw(reg | 1, (sp + 4 - (sp & 1)) & 0xFFFF)
+    else:
+        sp = c.rw(reg)
+        c.set_rw(reg, (sp + 4 - (sp & 1)) & 0xFFFF)
     return val
 
 
@@ -1151,7 +1252,9 @@ def i_pushl(c, op, f):
             addr = c.addr_add(addr, c.rw(c.nib(words, s[0])))
         val = c.rd_l(addr)
     elif s is not None:
-        val = c.rl(c.nib(words, s[0]))
+        sreg = c.nib(words, s[0])
+        # ssN0 (indirect) source: MAME RDIR_L(src); plain rs: RL(src)
+        val = c.rd_l(c.addr_from_reg(sreg)) if s[1] else c.rl(sreg)
     else:
         raise MachineError('pushl form %s' % f.handler)
     _push_pair_l(c, c.nib(words, d[0]), val)
@@ -1170,6 +1273,9 @@ def i_pop(c, op, f):
         if d and d[1]:
             addr = c.addr_add(addr, c.rw(c.nib(words, d[0])))
         c.wr_w(addr, val)
+    elif d and d[1]:
+        # Z17_ssN0_ddN0 pop @rd,@rs: MAME WRIR_W(dst, POPW(src))
+        c.wr_w(c.addr_from_reg(c.nib(words, d[0])), val)
     else:
         c.set_rw(c.nib(words, d[0]), val)
 
@@ -1186,6 +1292,9 @@ def i_popl(c, op, f):
         if d and d[1]:
             addr = c.addr_add(addr, c.rw(c.nib(words, d[0])))
         c.wr_l(addr, val)
+    elif d and d[1]:
+        # Z15_ssN0_ddN0 popl @rd,@rs: MAME WRIR_L(dst, POPL(src))
+        c.wr_l(c.addr_from_reg(c.nib(words, d[0])), val)
     else:
         c.set_rl(c.nib(words, d[0]), val)
 
@@ -1199,7 +1308,9 @@ def i_mult(c, op, f):
     _fetch_words(c, f, words)
     src, _ = _src_value(c, op, f, words, 'w')
     dst = c.nib(words, f.fields['d'][0])
-    res = s32(c.rl(dst)) * s16(src)
+    # MAME MULTW(uint16_t dest, uint16_t value): the LONG register is
+    # truncated to its low word before the signed multiply.
+    res = s16(c.rl(dst) & 0xFFFF) * s16(src)
     c.set_rl(dst, res & 0xFFFFFFFF)
     c.fcw &= ~(F_C | F_Z | F_S | F_PV)
     c._zs(res & 0xFFFFFFFF, 32, 0xFFFFFFFF)
@@ -1213,7 +1324,9 @@ def i_multl(c, op, f):
     _fetch_words(c, f, words)
     src, _ = _src_value(c, op, f, words, 'l')
     dst = c.nib(words, f.fields['d'][0])
-    res = s32(c.rl(dst)) * s32(src)
+    # MAME MULTL(uint32_t dest, uint32_t value): RQ(dst) truncated to the
+    # low long before the signed 64-bit multiply.
+    res = s32(c.rq(dst) & 0xFFFFFFFF) * s32(src)
     c.set_rq(dst, res & 0xFFFFFFFFFFFFFFFF)
     c.fcw &= ~(F_C | F_Z | F_S | F_PV)
     c._zs(res & 0xFFFFFFFFFFFFFFFF, 64, 0xFFFFFFFFFFFFFFFF)
@@ -1275,7 +1388,17 @@ def _memdst(c, op, f, size, kernel, writeback=True):
     kernel(c, v) returns the new value (None for flag-only ops)."""
     words = [op]
     _fetch_words(c, f, words)
-    dpos, dN = f.fields['d']
+    dfield = f.fields.get('d')
+    if dfield is None:
+        # direct-address form (com addr, clr addr, ...): destination is the
+        # fetched address itself; no register dst (MAME Z4C/Z4D _0000_*_addr).
+        addr = c.fetch_addr()
+        v = _rd(c, size, addr)
+        r = kernel(c, v)
+        if writeback and r is not None:
+            _wr(c, size, addr, r)
+        return
+    dpos, dN = dfield
     reg = c.nib(words, dpos)
     if not dN and 'addr' not in f.trailing:
         # register destination (e.g. clr rd at 0x8D08)
@@ -1284,7 +1407,11 @@ def _memdst(c, op, f, size, kernel, writeback=True):
         if writeback and r is not None:
             _sreg(c, size, reg, r)
         return
-    if dN:
+    if dN and 'addr' in f.trailing:
+        # base+offset: fetched address + RW(dst) (MAME addr_add(addr, RW(dst)))
+        addr = c.fetch_addr()
+        addr = c.addr_add(addr, c.rw(reg))
+    elif dN:
         addr = c.addr_from_reg(reg)
     else:
         addr = c.fetch_addr()
@@ -1351,12 +1478,24 @@ def _incdec(c, op, f, size, up):
     cnt = (op & 15) + 1
     words = [op]
     _fetch_words(c, f, words)
-    dpos, dN = f.fields['d']
+    # NB: direct-address forms (Z68/Z69/Z6A/Z6B_0000_imm4m1_addr) have no
+    # 'd' field; the addr path below never needs one.
     if 'addr' in f.trailing:
         addr = c.fetch_addr()
         if 's' in f.fields and f.fields['s'][1]:
             base = c.nib(words, f.fields['s'][0])
             addr = c.addr_add(addr, c.rw(base))
+        elif f.fields.get('d', (0, 0))[1]:
+            # ddN0 + addr: MAME Z68-6B addr_add(addr, RW(dst))
+            addr = c.addr_add(addr, c.rw(c.nib(words, f.fields['d'][0])))
+        v = _rd(c, size, addr)
+        res = c.k_inc(v, cnt, mask, bits) if up else c.k_dec(v, cnt, mask, bits)
+        _wr(c, size, addr, res)
+    elif f.fields.get('d', (0, 0))[1]:
+        # ddN0-indirect (Z28/Z29/Z2A/Z2B_ddN0_imm4m1): inc/dec the
+        # memory word/byte at addr_from_reg(dst) (MAME WRIR_*).
+        reg = (op >> 4) & 15
+        addr = c.addr_from_reg(reg)
         v = _rd(c, size, addr)
         res = c.k_inc(v, cnt, mask, bits) if up else c.k_dec(v, cnt, mask, bits)
         _wr(c, size, addr, res)
@@ -1405,6 +1544,18 @@ def _bitop(c, op, f, base, size):
             if 's' in f.fields and f.fields['s'][1]:
                 base_reg = c.nib(words, f.fields['s'][0])
                 addr = c.addr_add(addr, c.rw(base_reg))
+            elif f.fields.get('d', (0, 0))[1]:
+                # ddN0 + addr: MAME Z64-67 addr_add(addr, RW(dst))
+                addr = c.addr_add(addr, c.rw((op >> 4) & 15))
+            v = _rd(c, size, addr)
+            target = ('mem', addr)
+        elif f.fields['d'][1]:
+            # ddN0-indirect: bit/res/set addr(rd),imm4 — memory through
+            # the register pair (MAME Z22..Z27 ddN0_imm4: RDMEM at
+            # addr_from_reg(dst), OR/AND, write back).
+            bit = op & 15
+            dst = (op >> 4) & 15
+            addr = c.addr_from_reg(dst)
             v = _rd(c, size, addr)
             target = ('mem', addr)
         else:
@@ -1480,6 +1631,9 @@ def _shift_static(c, op, f, kind, size):
     if cnt < 0:
         cnt = -cnt
         kind = {'sll': 'srl', 'sla': 'sra'}[kind]
+    # MAME's shift kernels take a uint8_t count (SLLW(RW, imm) truncates);
+    # e.g. word sll #256 is a no-op on MAME. Match that exactly.
+    cnt &= 0xFF
     dst = (op >> 4) & 15
     res = _greg(c, size, dst)
     c.fcw &= ~(F_C | F_Z | F_S | F_PV)
@@ -1602,12 +1756,14 @@ def _rot(c, op, f, kind, size):
     cnt = 1 + ((op >> 1) & 1)
     dst = (op >> 4) & 15
     res = _greg(c, size, dst)
+    carry_in = c.fcw & F_C          # MAME reads GET_C before clearing flags
     c.fcw &= ~(F_C | F_Z | F_S | F_PV)
     v = 0
-    for _ in range(cnt):
+    first = True
+    while cnt > 0:
         prev = res
         if kind == 'rl':
-            cbit = res & 1  # msb wraps to lsb; C gets original msb
+            # msb wraps to lsb; C gets the original msb (MAME RLW)
             msb = res & (1 << (bits - 1))
             res = ((res << 1) | (1 if msb else 0)) & mask
             if msb:
@@ -1615,7 +1771,10 @@ def _rot(c, op, f, kind, size):
             else:
                 c.fcw &= ~F_C
         elif kind == 'rlc':
-            cin = 1 if c.fcw & F_C else 0
+            # MAME RLCW: result = (dest << 1) | GET_C with GET_C read
+            # BEFORE the flag clear; on the second rotate the C produced
+            # by the first rotate feeds the carry-in.
+            cin = (1 if carry_in else 0) if first else (1 if c.fcw & F_C else 0)
             msb = res & (1 << (bits - 1))
             res = ((res << 1) | cin) & mask
             if msb:
@@ -1623,14 +1782,13 @@ def _rot(c, op, f, kind, size):
             else:
                 c.fcw &= ~F_C
         elif kind == 'rr':
+            # MAME RRW: lsb wraps to msb; the rotated-out bit does NOT
+            # go to C. C is set (with S, SET_SC) from the FINAL result's
+            # sign bit only.
             lsb = res & 1
             res = (res >> 1) | (lsb << (bits - 1))
-            if lsb:
-                c.fcw |= F_C
-            else:
-                c.fcw &= ~F_C
-        else:  # rrc
-            cin = 1 if c.fcw & F_C else 0
+        else:  # rrc (MAME RRCW: (dest >> 1) | (GET_C << 15))
+            cin = (1 if carry_in else 0) if first else (1 if c.fcw & F_C else 0)
             lsb = res & 1
             res = (res >> 1) | (cin << (bits - 1))
             if lsb:
@@ -1638,7 +1796,13 @@ def _rot(c, op, f, kind, size):
             else:
                 c.fcw &= ~F_C
         v |= (res ^ prev) & (1 << (bits - 1))
+        first = False
+        cnt -= 1
     c._zs(res, bits, mask)
+    if kind == 'rr':
+        # MAME RRB/RRW: SET_SC — C mirrors the sign flag of the result
+        if res & (1 << (bits - 1)):
+            c.fcw |= F_C
     if v:
         c.fcw |= F_PV
     _sreg(c, size, dst, res)
@@ -2023,60 +2187,71 @@ def i_ldps(c, op, f):
 
 @_I('di')
 def i_di(c, op, f):
+    # MAME Z7C_0000_00ii: i2 in NIB3 (bits 0-1 of the opcode word);
+    # di i2 keeps the interrupt-enable bits NAMED by i2 (bit0 -> NVIE
+    # bit11, bit1 -> VIE bit12) and clears the rest: di 0 disables both,
+    # di 3 is a no-op.
     if c._priv():
         return
-    i2 = (op >> 4) & 3
-    if i2 & 1:
-        c.fcw &= ~F_NVIE
-    if i2 & 2:
-        c.fcw &= ~F_VIE
+    i2 = op & 3
+    c.change_fcw(c.fcw & ((i2 << 11) | 0xE7FF))
 
 
 @_I('ei')
 def i_ei(c, op, f):
+    # MAME Z7C_0000_01ii: fcw |= ((~i2) << 11) & 0x1800: i2 bit0 -> NVIE
+    # (bit11), bit1 -> VIE (bit12); the bits NAMED in i2 are the ones left
+    # alone (ei 0 enables both, ei 1 enables VIE only, ei 3 is a no-op).
     if c._priv():
         return
-    i2 = (op >> 4) & 3
-    if i2 & 1:
-        c.fcw |= F_NVIE
-    if i2 & 2:
-        c.fcw |= F_VIE
+    i2 = op & 3
+    c.change_fcw(c.fcw | (((~i2) & 3) << 11))
 
 
 # ================================================================= misc
 
 @_I('extsb')
 def i_extsb(c, op, f):
+    # MAME ZB1_dddd_0000: RW(dst) = (int16_t)(int8_t)RW(dst)
+    # (low byte of the WORD register, not byte-register numbering)
     d = (op >> 4) & 15
-    c.set_rw(d, s8(c.rb(d)) & 0xFFFF)
+    c.set_rw(d, s8(c.rw(d) & 0xFF) & 0xFFFF)
 
 
 @_I('exts')
 def i_exts(c, op, f):
+    # MAME ZB1_dddd_1010: RL(dst) = (int32_t)(int16_t)RL(dst)
+    # (sign bit comes from the LOW word of the long register)
     d = (op >> 4) & 15
-    c.set_rl(d, s16(c.rw(d)) & 0xFFFFFFFF)
+    c.set_rl(d, s16(c.rw((d & 0xE) + 1)) & 0xFFFFFFFF)
 
 
 @_I('extsl')
 def i_extsl(c, op, f):
+    # MAME ZB1_dddd_0111: RQ(dst) = (int64_t)(int32_t)RQ(dst)
+    # (sign bit from the LOW long of the quad register)
     d = (op >> 4) & 15
-    c.set_rq(d, s32(c.rl(d)) & 0xFFFFFFFFFFFFFFFF)
+    c.set_rq(d, s32(c.rl((d & 0xC) + 2)) & 0xFFFFFFFFFFFFFFFF)
 
 
 @_I('dab')
 def i_dab(c, op, f):
-    # [C] textbook Z8000 decimal-adjust; MAME DAB not yet cross-checked
+    # MAME ZB0_dddd_0000: direction from DA; low fix on H or nibble>9;
+    # high fix (sets C) on C or high nibble>9 checked AFTER low fix.
     d = (op >> 4) & 15
-    v = c.rb(d)
+    result = c.rb(d)
+    subtract = bool(c.fcw & F_DA)
+    if (c.fcw & F_H) or ((result & 0x0F) > 0x09):
+        result = (result - 0x06) if subtract else (result + 0x06)
+    highfix = bool(c.fcw & F_C) or (((result >> 4) & 0x0F) > 0x09)
+    if highfix:
+        result = (result - 0x60) if subtract else (result + 0x60)
+    result &= 0xFF
     c.fcw &= ~(F_C | F_Z | F_S)
-    if c.fcw & F_H or (v & 0x0F) > 9:
-        v += 6
-    if c.fcw & F_C or (v >> 4) > 9:
-        v += 0x60
+    c._zs(result, 8, 0xFF)
+    if highfix:
         c.fcw |= F_C
-    v &= 0xFF
-    c._zs(v, 8, 0xFF)
-    c.set_rb(d, v)
+    c.set_rb(d, result)
 
 
 # ================================================================= I/O

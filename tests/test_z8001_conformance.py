@@ -17,13 +17,14 @@ import os
 import sys
 import traceback
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_CORE = os.path.abspath(os.path.join(_HERE, '..', 'c900', 'cpu'))
+sys.path.insert(0, _CORE)
 
 from z8001_native import (Z8001Native, MachineError, _IMPL,
                           F_C, F_Z, F_S, F_PV, F_H, F_DA, F_SEG, F_SN)
 
-_raw = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                   'opmap.json')))
+_raw = json.load(open(os.path.join(_CORE, 'opmap.json')))
 if 'runs' in _raw:
     # compact run-length form -> {opcode: [handler, mnemonic]}
     OPMAP = {}
@@ -71,6 +72,11 @@ def asm(handler, **fields):
         idx -= 1
     for tok in toks[1:]:
         shift = 4 * idx
+        if handler == 'ZC_dddd_imm8' and tok == 'imm8':
+            # ldb rbd,imm8: MAME GET_IMM8(0) — imm8 is the LOW BYTE of
+            # word1; single-word instruction.
+            word |= fields.get('imm', 0) & 0xFF
+            break
         if tok in ('imm8', 'imm16', 'imm32', 'addr'):
             break                      # fetched operand: end of word1
         if idx < 0:
@@ -342,7 +348,7 @@ def test_ld():
 
     # ldb rbd,imm8 (short ZC form)
     c = fresh()
-    step(c, [asm('ZC_dddd_imm8', d=10), 0x005A])
+    step(c, [asm('ZC_dddd_imm8', d=10, imm=0x5A)])
     check('ldb rbd,imm8 (ZC)', c.rb(10) == 0x5A, hex(c.rb(10)))
 
     # ldb rbd,rbs

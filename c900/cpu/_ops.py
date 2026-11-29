@@ -264,8 +264,8 @@ def Z0C_ddN0_0110(self):
 
     addr = self.addr_from_reg(dst)
 
-    if self.rdmem_b("data", addr) & S08: self.set_s
-    else: self.clr_s
+    if self.rdmem_b("data", addr) & S08: self.set_s()
+    else: self.clr_s()
 
     self.wrmem_b("data", addr, 0xff)
 
@@ -325,8 +325,8 @@ def Z0D_ddN0_0110(self):
 
     addr = self.addr_from_reg(dst)
 
-    if self.rdmem_w("data", addr) & S16: self.set_s
-    else: self.clr_s
+    if self.rdmem_w("data", addr) & S16: self.set_s()
+    else: self.clr_s()
 
     self.wrmem_w("data", addr, 0xffff)
 
@@ -681,8 +681,8 @@ def Z1F_ddN0_0000(self):
 
     dst = (self.get_operand(0) >> 4) & 15
 
-    if self.get_segmented_mode: self.pushl((14 if self.get_segmented_mode else 15), self.make_segmented_pc(self.pc))
-    else: self.pushw((14 if self.get_segmented_mode else 15), self.pc)
+    if self.get_segmented_mode(): self.pushl((14 if self.get_segmented_mode() else 15), self.make_segmented_pc(self.pc))
+    else: self.pushw((14 if self.get_segmented_mode() else 15), self.pc)
 
     self.set_pc_reg(dst)
 
@@ -1015,7 +1015,7 @@ def Z34_ssN0_dddd_imm16(self):
 
     idx16 = self.get_operand(1)
 
-    if self.get_segmented_mode:
+    if self.get_segmented_mode():
 
         self.set_rl(dst, self.rl(src))
 
@@ -1026,10 +1026,8 @@ def Z34_ssN0_dddd_imm16(self):
 
         self.set_rw(dst, self.rw(src))
 
-
-
-
-    self.add_to_addr_reg(dst, idx16)
+    # MAME add_to_addr_reg takes uint16_t addend (unsigned, mod 2^16)
+    self.add_to_addr_reg(dst, idx16 & 0xFFFF)
 
 def Z35_0000_dddd_dsp16(self):
 
@@ -1109,7 +1107,7 @@ def Z39_ssN0_0000(self):
     src = (self.get_operand(0) >> 4) & 15
 
     fcw = 0
-    if self.get_segmented_mode:
+    if self.get_segmented_mode():
 
         addr = self.addr_from_reg(src)
 
@@ -1994,8 +1992,8 @@ def Z4C_0000_0110_addr(self):
 
     addr = self.get_addr_operand(1)
 
-    if self.rdmem_b("data", addr) & S08: self.set_s
-    else: self.clr_s
+    if self.rdmem_b("data", addr) & S08: self.set_s()
+    else: self.clr_s()
 
     self.wrmem_b("data", addr, 0xff)
 
@@ -2067,8 +2065,8 @@ def Z4C_ddN0_0110_addr(self):
 
     addr = self.addr_add(addr, self.rw(dst))
 
-    if self.rdmem_b("data", addr) & S08: self.set_s
-    else: self.clr_s
+    if self.rdmem_b("data", addr) & S08: self.set_s()
+    else: self.clr_s()
 
     self.wrmem_b("data", addr, 0xff)
 
@@ -2120,8 +2118,8 @@ def Z4D_0000_0110_addr(self):
 
     addr = self.get_addr_operand(1)
 
-    if self.rdmem_w("data", addr) & S16: self.set_s
-    else: self.clr_s
+    if self.rdmem_w("data", addr) & S16: self.set_s()
+    else: self.clr_s()
 
     self.wrmem_w("data", addr, 0xffff)
 
@@ -2193,8 +2191,8 @@ def Z4D_ddN0_0110_addr(self):
 
     addr = self.addr_add(addr, self.rw(dst))
 
-    if self.rdmem_w("data", addr) & S16: self.set_s
-    else: self.clr_s
+    if self.rdmem_w("data", addr) & S16: self.set_s()
+    else: self.clr_s()
 
     self.wrmem_w("data", addr, 0xffff)
 
@@ -2748,8 +2746,8 @@ def Z5F_0000_0000_addr(self):
 
     addr = self.get_addr_operand(1)
 
-    if self.get_segmented_mode: self.pushl((14 if self.get_segmented_mode else 15), self.make_segmented_pc(self.pc))
-    else: self.pushw((14 if self.get_segmented_mode else 15), self.pc)
+    if self.get_segmented_mode(): self.pushl((14 if self.get_segmented_mode() else 15), self.make_segmented_pc(self.pc))
+    else: self.pushw((14 if self.get_segmented_mode() else 15), self.pc)
 
     self.set_pc_addr(addr)
 
@@ -2759,8 +2757,8 @@ def Z5F_ddN0_0000_addr(self):
 
     addr = self.get_addr_operand(1)
 
-    if self.get_segmented_mode: self.pushl((14 if self.get_segmented_mode else 15), self.make_segmented_pc(self.pc))
-    else: self.pushw((14 if self.get_segmented_mode else 15), self.pc)
+    if self.get_segmented_mode(): self.pushl((14 if self.get_segmented_mode() else 15), self.make_segmented_pc(self.pc))
+    else: self.pushw((14 if self.get_segmented_mode() else 15), self.pc)
 
     addr = self.addr_add(addr, self.rw(dst))
 
@@ -3158,7 +3156,7 @@ def Z74_ssN0_dddd_0000_xxxx_0000_0000(self):
 
     index = self.rw(idx)
 
-    if self.get_segmented_mode:
+    if self.get_segmented_mode():
 
         self.set_rl(dst, self.rl(src))
 
@@ -3190,7 +3188,7 @@ def Z76_0000_dddd_addr(self):
 
     addr = self.get_raw_addr_operand(1)
 
-    if self.get_segmented_mode:
+    if self.get_segmented_mode():
 
         self.set_rl(dst, addr)
 
@@ -3214,7 +3212,7 @@ def Z76_ssN0_dddd_addr(self):
 
     temp = self.rw(src)
 
-    if self.get_segmented_mode:
+    if self.get_segmented_mode():
 
         self.set_rl(dst, addr)
 
@@ -3224,9 +3222,6 @@ def Z76_ssN0_dddd_addr(self):
     else:
 
         self.set_rw(dst, addr)
-
-
-
 
     self.add_to_addr_reg(dst, temp)
 
@@ -3261,7 +3256,7 @@ def Z79_0000_0000_addr(self):
     addr = self.get_addr_operand(1)
 
     fcw = 0
-    if self.get_segmented_mode:
+    if self.get_segmented_mode():
 
         fcw = self.rdmem_w("data", addr + 2)
 
@@ -3292,7 +3287,7 @@ def Z79_ssN0_0000_addr(self):
     fcw = 0
     addr = self.addr_add(addr, self.rw(src))
 
-    if self.get_segmented_mode:
+    if self.get_segmented_mode():
 
         fcw = self.rdmem_w("data", addr + 2)
 
@@ -3317,7 +3312,7 @@ def Z7A_0000_0000(self):
 
     if not (self.fcw & F_S_N): self.irq_req |= Z8000_TRAP; return
 
-    m_halt = true
+    self.halt = True
 
     if self.icount > 0: self.icount = 0
 
@@ -3327,12 +3322,12 @@ def Z7B_0000_0000(self):
 
     if not (self.fcw & F_S_N): self.irq_req |= Z8000_TRAP; return
 
-    tag = self.popw((14 if self.get_segmented_mode else 15))
+    tag = self.popw((14 if self.get_segmented_mode() else 15))
 
-    fcw = self.popw((14 if self.get_segmented_mode else 15))
+    fcw = self.popw((14 if self.get_segmented_mode() else 15))
 
-    if self.get_segmented_mode: self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
-    else: self.pc    = self.popw((14 if self.get_segmented_mode else 15))
+    if self.get_segmented_mode(): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
+    else: self.pc    = self.popw((14 if self.get_segmented_mode() else 15))
 
     self.change_fcw(fcw)
 
@@ -3361,7 +3356,7 @@ def Z7B_dddd_1101(self):
 
         self.clr_z()
 
-        self.clr_s
+        self.clr_s()
 
         m_mo_out(CLEAR_LINE)
 
@@ -3376,7 +3371,7 @@ def Z7B_dddd_1101(self):
 
     if m_mi:
 
-        self.set_s
+        self.set_s()
 
 
 
@@ -3384,7 +3379,7 @@ def Z7B_dddd_1101(self):
     else:
 
 
-            self.clr_s
+            self.clr_s()
 
             m_mo_out(CLEAR_LINE)
 
@@ -3655,8 +3650,8 @@ def Z8C_dddd_0110(self):
 
     dst = (self.get_operand(0) >> 4) & 15
 
-    if self.rb(dst) & S08: self.set_s
-    else: self.clr_s
+    if self.rb(dst) & S08: self.set_s()
+    else: self.clr_s()
 
     self.set_rb(dst, 0xff)
 
@@ -3705,8 +3700,8 @@ def Z8D_dddd_0110(self):
 
     dst = (self.get_operand(0) >> 4) & 15
 
-    if self.rw(dst) & S16: self.set_s
-    else: self.clr_s
+    if self.rw(dst) & S16: self.set_s()
+    else: self.clr_s()
 
     self.set_rw(dst, 0xffff)
 
@@ -3862,10 +3857,10 @@ def Z9C_dddd_1000(self):
 
     dst = (self.get_operand(0) >> 4) & 15
 
-    self.clr_zs
+    self.clr_zs()
 
     if not self.rl(dst): self.set_z()
-    elif self.rl(dst) & S32: self.set_s
+    elif self.rl(dst) & S32: self.set_s()
 
 def Z9D_imm8(self):
 
@@ -3885,72 +3880,72 @@ def Z9E_0000_cccc(self):
 
     cc = (self.get_operand(0) >> 0) & 15
 
-    if self.get_segmented_mode:
+    if self.get_segmented_mode():
 
         _sw = cc
 
         if _sw == 0:
-            if self.cc(0): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(0): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 1:
-            if self.cc(1): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(1): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 2:
-            if self.cc(2): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(2): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 3:
-            if self.cc(3): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(3): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 4:
-            if self.cc(4): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(4): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 5:
-            if self.cc(5): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(5): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 6:
-            if self.cc(6): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(6): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 7:
-            if self.cc(7): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(7): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 8:
-            if self.cc(8): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(8): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 9:
-            if self.cc(9): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(9): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 10:
-            if self.cc(10): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(10): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 11:
-            if self.cc(11): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(11): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 12:
-            if self.cc(12): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(12): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 13:
-            if self.cc(13): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(13): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 14:
-            if self.cc(14): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(14): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 15:
-            if self.cc(15): self.set_pc_long(self.popl((14 if self.get_segmented_mode else 15)))
+            if self.cc(15): self.set_pc_long(self.popl((14 if self.get_segmented_mode() else 15)))
 
 
 
@@ -3964,67 +3959,67 @@ def Z9E_0000_cccc(self):
         _sw = cc
 
         if _sw == 0:
-            if self.cc(0): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(0): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 1:
-            if self.cc(1): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(1): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 2:
-            if self.cc(2): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(2): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 3:
-            if self.cc(3): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(3): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 4:
-            if self.cc(4): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(4): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 5:
-            if self.cc(5): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(5): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 6:
-            if self.cc(6): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(6): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 7:
-            if self.cc(7): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(7): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 8:
-            if self.cc(8): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(8): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 9:
-            if self.cc(9): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(9): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 10:
-            if self.cc(10): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(10): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 11:
-            if self.cc(11): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(11): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 12:
-            if self.cc(12): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(12): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 13:
-            if self.cc(13): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(13): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 14:
-            if self.cc(14): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(14): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
         if _sw == 15:
-            if self.cc(15): self.set_pc(self.popw((14 if self.get_segmented_mode else 15)))
+            if self.cc(15): self.set_pc(self.popw((14 if self.get_segmented_mode() else 15)))
 
 
 
@@ -4176,7 +4171,7 @@ def ZAE_dddd_cccc(self):
     dst = (self.get_operand(0) >> 4) & 15
 
 
-    cond = false
+    cond = False
 
     _sw = cc
 
@@ -4256,7 +4251,7 @@ def ZAF_dddd_cccc(self):
     dst = (self.get_operand(0) >> 4) & 15
 
 
-    cond = false
+    cond = False
 
     _sw = cc
 
@@ -4345,31 +4340,35 @@ def ZB0_dddd_0000(self):
 
     if highfix: result = (result - 0x60) if subtract else (result + 0x60)
 
-    self.clr_czs
+    self.clr_czs()
 
     self.chk_xxxb_zs(result)
 
-    if highfix: self.set_c
+    if highfix: self.set_c()
 
     self.set_rb(dst, result)
 
 def ZB1_dddd_0000(self):
-
+    # MAME: RW(dst) = (int16_t)(int8_t)RW(dst)
     dst = (self.get_operand(0) >> 4) & 15
-
-    self.set_rw(dst, self.rw(dst))
+    v = self.rw(dst) & 0xFF
+    if v & 0x80: v |= 0xFF00
+    self.set_rw(dst, v)
 
 def ZB1_dddd_0111(self):
-
+    # MAME: RQ(dst) = (int64_t)(int32_t)RQ(dst)
     dst = (self.get_operand(0) >> 4) & 15
-
-    self.set_rq(dst, self.rq(dst))
+    v = self.rq(dst) & 0xFFFFFFFF
+    if v & 0x80000000: v |= 0xFFFFFFFF00000000
+    self.set_rq(dst, v)
 
 def ZB1_dddd_1010(self):
-
+    # MAME: RL(dst) = (int32_t)(int16_t)RL(dst) (sign-extend the LOW word)
     dst = (self.get_operand(0) >> 4) & 15
-
-    self.set_rl(dst, self.rl(dst))
+    v = self.rl(dst)
+    if v & 0x8000: v = 0xFFFF0000 | (v & 0xFFFF)
+    else: v = v & 0xFFFF
+    self.set_rl(dst, v)
 
 def ZB2_dddd_0001_imm8(self):
 
@@ -6609,10 +6608,10 @@ def ZBC_aaaa_bbbb(self):
 
     self.set_rb(b, (self.rb(b) & 0xf0) | (tmp & 0x0f))
 
-    self.clr_zs
+    self.clr_zs()
 
     if not self.rb(b): self.set_z()
-    elif self.rb(b) & S08: self.set_s
+    elif self.rb(b) & S08: self.set_s()
 
 def ZBD_dddd_imm4(self):
 
@@ -6634,10 +6633,10 @@ def ZBE_aaaa_bbbb(self):
 
     self.set_rb(b, (self.rb(b) & 0xf0) | (tmp >> 4))
 
-    self.clr_zs
+    self.clr_zs()
 
     if not self.rb(b): self.set_z()
-    elif self.rb(b) & S08: self.set_s
+    elif self.rb(b) & S08: self.set_s()
 
 def ZBF_imm8(self):
 
@@ -6675,8 +6674,8 @@ def ZD_dsp12(self):
 
     dsp12 = self.op[0] & 0xfff
 
-    if self.get_segmented_mode: self.pushl((14 if self.get_segmented_mode else 15), self.make_segmented_pc(self.pc))
-    else: self.pushw((14 if self.get_segmented_mode else 15), self.pc)
+    if self.get_segmented_mode(): self.pushl((14 if self.get_segmented_mode() else 15), self.make_segmented_pc(self.pc))
+    else: self.pushw((14 if self.get_segmented_mode() else 15), self.pc)
 
     dsp12 = (4096 - 2 * (dsp12 & 2047)) if (dsp12 & 2048) else (-2 * (dsp12 & 2047))
 

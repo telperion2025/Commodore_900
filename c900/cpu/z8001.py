@@ -95,21 +95,29 @@ class Z8001:
         self._build_dispatch()
 
     def _build_dispatch(self):
+        """Build the dispatch table from the shipped z8000tbl.json (generated
+        from MAME's src/devices/cpu/z8000/z8000tbl.hxx, BSD-3-Clause).
+
+        The table used to be parsed at runtime from /tmp/scratchpad/z8000tbl.hxx,
+        which silently degraded to an all-zinvalid table on a fresh checkout.
+        A missing or empty shipped table is now a visible error.
+        """
+        import json
         self.dispatch = [None] * 65536
-        # parse table
-        import re
-        tbl_path = "/tmp/scratchpad/z8000tbl.hxx"
+        tbl_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "z8000tbl.json")
         try:
-            text = open(tbl_path).read()
+            with open(tbl_path) as f:
+                entries = json.load(f)
         except FileNotFoundError:
-            text = ""
-        # entries: { beg, end, step, ?, cycles, &method }
-        pat = re.compile(r'\{\s*(0x[0-9a-fA-F]+)\s*,\s*(0x[0-9a-fA-F]+)\s*,\s*(\d+)\s*,\s*\d+\s*,\s*\d+\s*,\s*&z800[012]_device::(\w+)\s*\}')
-        for m in pat.finditer(text):
-            beg = int(m.group(1), 16)
-            end = int(m.group(2), 16)
-            step = int(m.group(3))
-            meth = m.group(4)
+            raise RuntimeError(
+                "c900/cpu/z8000tbl.json is missing; the Z8001 port cannot "
+                "build its dispatch table (previously failed silently)")
+        if not entries:
+            raise RuntimeError(
+                "c900/cpu/z8000tbl.json is empty; the Z8001 port cannot "
+                "build its dispatch table")
+        for beg, end, step, meth in entries:
             for val in range(beg, end + 1, step):
                 if meth != 'zinvalid':
                     self.dispatch[val] = meth
@@ -562,13 +570,18 @@ class Z8001:
         if (((~value & dest & ~r) | (value & ~dest & r)) & 0x8000): self.set_v()
         return r
 
+    @staticmethod
+    def _parity_even(v):
+        v &= 0xFF
+        return bin(v).count('1') % 2 == 0
+
     def orb(self, dest, value):
         dest &= 0xFF; value &= 0xFF
         r = dest | value
         self.clr_zsp()
         if r == 0: self.set_z()
         elif r & 0x80: self.set_s()
-        # parity not tracked
+        if self._parity_even(r): self.set_p()
         return r
 
     def orw(self, dest, value):
@@ -585,6 +598,7 @@ class Z8001:
         self.clr_zsp()
         if r == 0: self.set_z()
         elif r & 0x80: self.set_s()
+        if self._parity_even(r): self.set_p()
         return r
 
     def andw(self, dest, value):
@@ -601,6 +615,7 @@ class Z8001:
         self.clr_zsp()
         if r == 0: self.set_z()
         elif r & 0x80: self.set_s()
+        if self._parity_even(r): self.set_p()
         return r
 
     def xorw(self, dest, value):
@@ -647,6 +662,7 @@ class Z8001:
         self.clr_zsp()
         if r == 0: self.set_z()
         elif r & 0x80: self.set_s()
+        if self._parity_even(r): self.set_p()
         return r
 
     def comw(self, dest):
@@ -682,6 +698,7 @@ class Z8001:
         self.clr_zsp()
         if result == 0: self.set_z()
         elif result & 0x80: self.set_s()
+        if self._parity_even(result): self.set_p()
 
     def testw(self, dest):
         dest &= 0xFFFF
@@ -754,47 +771,60 @@ class Z8001:
         return r
 
     def divw(self, dest, value):
-        # dest is 32-bit (remainder:quotient), value 16-bit
+        # MAME DIVW: uint32 dest, uint16 value; 17-bit CASE-4 handling
         dest &= 0xFFFFFFFF; value &= 0xFFFF
+        result = dest; remainder = 0
         self.clr_czsv()
-        if value == 0:
-            self.set_z(); self.set_v()
-            return dest
-        v = value if value < 0x8000 else value - 0x10000
-        d = dest if dest < 0x80000000 else dest - (1 << 32)
-        q = int(d / v) if v != 0 else 0
-        rem = d % v
-        # MAME style: result word in low 16, remainder in high 16
-        if q < -0x8000 or q > 0x7FFF:
-            self.set_v()
-            if q < 0: self.set_s()
-            if q >= 0x10000 or q < -0x10000:
-                pass
-            # keep
-        else:
-            if (q & 0xFFFF) == 0: self.set_z()
-            elif q & 0x8000: self.set_s()
-        r = ((rem & 0xFFFF) << 16) | (q & 0xFFFF)
-        return r & 0xFFFFFFFF
+        if value:
+            qsign = ((dest >> 16) ^ value) & 0x8000
+            rsign = (dest >> 16) & 0x8000
+            if dest >= 0x80000000: dest = (-dest) & 0xFFFFFFFF
+            if value & 0x8000: value = (-value) & 0xFFFF
+            result = dest // value
+            remainder = dest % value
+            if qsign: result = (-result) & 0xFFFFFFFF
+            if rsign: remainder = (-remainder) & 0xFFFF
+            sres = result - (1 << 32) if result >= 0x80000000 else result
+            if sres < -0x8000 or sres > 0x7FFF:
+                temp = sres >> 1
+                self.set_v()
+                if -0x8000 <= temp <= 0x7FFF:
+                    if sres < 0: self.set_s()
+                    self.set_c()
+            else:
+                if (result & 0xFFFF) == 0: self.set_z()
+                elif result & 0x8000: self.set_s()
+            return ((remainder << 16) | (result & 0xFFFF)) & 0xFFFFFFFF
+        self.set_z(); self.set_v()
+        return result
 
     def divl(self, dest, value):
+        # MAME DIVL: uint64 dest, uint32 value; 33-bit CASE-4 handling
         dest &= (1 << 64) - 1; value &= 0xFFFFFFFF
+        result = dest; remainder = 0
         self.clr_czsv()
-        if value == 0:
-            self.set_z(); self.set_v()
-            return dest
-        v = value if value < 0x80000000 else value - (1 << 32)
-        d = dest if dest < (1 << 63) else dest - (1 << 64)
-        q = int(d / v) if v != 0 else 0
-        rem = d % v
-        if q < -(1 << 31) or q > (1 << 31) - 1:
-            self.set_v()
-            if q < 0: self.set_s()
-        else:
-            if q == 0: self.set_z()
-            elif q & 0x80000000: self.set_s()
-        r = ((rem & 0xFFFFFFFF) << 32) | (q & 0xFFFFFFFF)
-        return r
+        if value:
+            qsign = ((dest >> 32) ^ value) & 0x80000000
+            rsign = (dest >> 32) & 0x80000000
+            if dest >= (1 << 63): dest = (-dest) & ((1 << 64) - 1)
+            if value & 0x80000000: value = (-value) & 0xFFFFFFFF
+            result = dest // value
+            remainder = dest % value
+            if qsign: result = (-result) & ((1 << 64) - 1)
+            if rsign: remainder = (-remainder) & 0xFFFFFFFF
+            sres = result - (1 << 64) if result >= (1 << 63) else result
+            if sres < -(1 << 31) or sres > (1 << 31) - 1:
+                temp = sres >> 1
+                self.set_v()
+                if -(1 << 31) <= temp <= (1 << 31) - 1:
+                    if sres < 0: self.set_s()
+                    self.set_c()
+            else:
+                if (result & 0xFFFFFFFF) == 0: self.set_z()
+                elif result & 0x80000000: self.set_s()
+            return ((remainder << 32) | (result & 0xFFFFFFFF)) & ((1 << 64) - 1)
+        self.set_z(); self.set_v()
+        return result
 
     # ---------- shifts/rotates (basic) ----------
     def rlb(self, dest, twice):
@@ -874,11 +904,10 @@ class Z8001:
             prev = result
             result = ((result >> 1) | (result << 7)) & 0xFF
             v |= (result ^ prev) & 0x80
+        # MAME RRB: SET_SC — C mirrors the sign bit of the FINAL result
         if result == 0: self.set_z()
-        elif result & 0x80: self.set_s()
+        elif result & 0x80: self.set_s(); self.set_c()
         if v: self.set_v()
-        # carry = original bit0
-        if dest & 0x01: self.set_c()
         return result
 
     def rrw(self, dest, twice):
@@ -890,10 +919,10 @@ class Z8001:
             prev = result
             result = ((result >> 1) | (result << 15)) & 0xFFFF
             v |= (result ^ prev) & 0x8000
+        # MAME RRW: SET_SC — C mirrors the sign bit of the FINAL result
         if result == 0: self.set_z()
-        elif result & 0x8000: self.set_s()
+        elif result & 0x8000: self.set_s(); self.set_c()
         if v: self.set_v()
-        if dest & 0x0001: self.set_c()
         return result
 
     def rrcb(self, dest, twice):
@@ -964,7 +993,7 @@ class Z8001:
 
 
     def sllb(self, dest, count):
-        dest &= 0xFF; count &= 0x0F
+        dest &= 0xFF; count &= 0xFF  # MAME shift kernels take a uint8_t count
         result = dest; c = 0; v = 0
         self.clr_czsv()
         for _ in range(count):
@@ -976,7 +1005,7 @@ class Z8001:
         return result
 
     def sllw(self, dest, count):
-        dest &= 0xFFFF; count &= 0x0F
+        dest &= 0xFFFF; count &= 0xFF  # MAME shift kernels take a uint8_t count
         result = dest; c = 0; v = 0
         self.clr_czsv()
         for _ in range(count):
@@ -988,7 +1017,7 @@ class Z8001:
         return result
 
     def slll(self, dest, count):
-        dest &= 0xFFFFFFFF; count &= 0x0F
+        dest &= 0xFFFFFFFF; count &= 0xFF  # MAME shift kernels take a uint8_t count
         result = dest; c = 0; v = 0
         self.clr_czsv()
         for _ in range(count):
@@ -1000,7 +1029,7 @@ class Z8001:
         return result
 
     def slaw(self, dest, count):
-        dest &= 0xFFFF; count &= 0x0F
+        dest &= 0xFFFF; count &= 0xFF  # MAME shift kernels take a uint8_t count
         result = (dest << 0) & 0xFFFF
         # arithmetic: sign extend
         r = dest
@@ -1019,7 +1048,7 @@ class Z8001:
         return r
 
     def slal(self, dest, count):
-        dest &= 0xFFFFFFFF; count &= 0x0F
+        dest &= 0xFFFFFFFF; count &= 0xFF  # MAME shift kernels take a uint8_t count
         r = dest; c = 0; v = 0
         self.clr_czsv()
         for _ in range(count):
@@ -1034,7 +1063,7 @@ class Z8001:
         return r
 
     def slab(self, dest, count):
-        dest &= 0xFF; count &= 0x0F
+        dest &= 0xFF; count &= 0xFF  # MAME shift kernels take a uint8_t count
         r = dest; c = 0; v = 0
         self.clr_czsv()
         for _ in range(count):
@@ -1049,7 +1078,7 @@ class Z8001:
         return r
 
     def srlb(self, dest, count):
-        dest &= 0xFF; count &= 0x0F
+        dest &= 0xFF; count &= 0xFF  # MAME shift kernels take a uint8_t count
         r = dest; c = 0; v = 0
         self.clr_czsv()
         for _ in range(count):
@@ -1061,7 +1090,7 @@ class Z8001:
         return r
 
     def srlw(self, dest, count):
-        dest &= 0xFFFF; count &= 0x0F
+        dest &= 0xFFFF; count &= 0xFF  # MAME shift kernels take a uint8_t count
         r = dest; c = 0; v = 0
         self.clr_czsv()
         for _ in range(count):
@@ -1073,7 +1102,7 @@ class Z8001:
         return r
 
     def srll(self, dest, count):
-        dest &= 0xFFFFFFFF; count &= 0x0F
+        dest &= 0xFFFFFFFF; count &= 0xFF  # MAME shift kernels take a uint8_t count
         r = dest; c = 0; v = 0
         self.clr_czsv()
         for _ in range(count):
@@ -1085,7 +1114,7 @@ class Z8001:
         return r
 
     def sraw(self, dest, count):
-        dest &= 0xFFFF; count &= 0x0F
+        dest &= 0xFFFF; count &= 0xFF  # MAME shift kernels take a uint8_t count
         r = dest
         self.clr_czsv()
         c = 0
@@ -1100,7 +1129,7 @@ class Z8001:
         return r
 
     def sral(self, dest, count):
-        dest &= 0xFFFFFFFF; count &= 0x0F
+        dest &= 0xFFFFFFFF; count &= 0xFF  # MAME shift kernels take a uint8_t count
         r = dest
         self.clr_czsv()
         c = 0
@@ -1115,7 +1144,7 @@ class Z8001:
         return r
 
     def srab(self, dest, count):
-        dest &= 0xFF; count &= 0x0F
+        dest &= 0xFF; count &= 0xFF  # MAME shift kernels take a uint8_t count
         r = dest
         self.clr_czsv()
         c = 0
@@ -1275,10 +1304,13 @@ class Z8001:
         self.fcw = fcw
 
     def pushw(self, dst, value):
+        # MAME ADD_ALIGNED16(x, v): x += v - (x & 1)
         if self.get_segmented_mode():
-            self.set_rw(dst | 1, (self.rw(dst | 1) - 2) & 0xFFFF)  # not aligned properly but ok
+            sp = self.rw(dst | 1)
+            self.set_rw(dst | 1, (sp - 2 - (sp & 1)) & 0xFFFF)
         else:
-            self.set_rw(dst, (self.rw(dst) - 2) & 0xFFFF)
+            sp = self.rw(dst)
+            self.set_rw(dst, (sp - 2 - (sp & 1)) & 0xFFFF)
         space = "stack" if (dst == (14 if self.get_segmented_mode() else 15)) else "data"
         self.wrmem_w(space, self.addr_from_reg(dst), value)
 
@@ -1286,16 +1318,20 @@ class Z8001:
         space = "stack" if (src == (14 if self.get_segmented_mode() else 15)) else "data"
         result = self.rdmem_w(space, self.addr_from_reg(src))
         if self.get_segmented_mode():
-            self.set_rw(src | 1, (self.rw(src | 1) + 2) & 0xFFFF)
+            sp = self.rw(src | 1)
+            self.set_rw(src | 1, (sp + 2 - (sp & 1)) & 0xFFFF)
         else:
-            self.set_rw(src, (self.rw(src) + 2) & 0xFFFF)
+            sp = self.rw(src)
+            self.set_rw(src, (sp + 2 - (sp & 1)) & 0xFFFF)
         return result
 
     def pushl(self, dst, value):
         if self.get_segmented_mode():
-            self.set_rw(dst | 1, (self.rw(dst | 1) - 4) & 0xFFFF)
+            sp = self.rw(dst | 1)
+            self.set_rw(dst | 1, (sp - 4 - (sp & 1)) & 0xFFFF)
         else:
-            self.set_rw(dst, (self.rw(dst) - 4) & 0xFFFF)
+            sp = self.rw(dst)
+            self.set_rw(dst, (sp - 4 - (sp & 1)) & 0xFFFF)
         space = "stack" if (dst == (14 if self.get_segmented_mode() else 15)) else "data"
         self.wrmem_l(space, self.addr_from_reg(dst), value)
 
@@ -1303,9 +1339,11 @@ class Z8001:
         space = "stack" if (src == (14 if self.get_segmented_mode() else 15)) else "data"
         result = self.rdmem_l(space, self.addr_from_reg(src))
         if self.get_segmented_mode():
-            self.set_rw(src | 1, (self.rw(src | 1) + 4) & 0xFFFF)
+            sp = self.rw(src | 1)
+            self.set_rw(src | 1, (sp + 4 - (sp & 1)) & 0xFFFF)
         else:
-            self.set_rw(src, (self.rw(src) + 4) & 0xFFFF)
+            sp = self.rw(src)
+            self.set_rw(src, (sp + 4 - (sp & 1)) & 0xFFFF)
         return result
 
     # ---------- reset / step ----------
