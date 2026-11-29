@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SUITES = [
     ('conformance', 'test_z8001_conformance.py'),
     ('edge', 'test_z8001_edge.py'),
+    ('mmu', 'test_z8010_conformance.py'),
 ]
 
 
