@@ -1,30 +1,37 @@
 # Commodore_900
 
-From-scratch emulator of the **Commodore 900** (C900 / Z-8000 / Z-Machine) — Commodore's cancelled Z8000-based Unix business workstation (1983–85, ~50 prototypes), intended successor to the PET/CBM business line, cancelled after the Amiga acquisition.
+Emulator of the **Commodore 900** (C900 / Z-8000 / Z-Machine) — Commodore's cancelled Z8000-based Unix business workstation (1983–85, ~50 prototypes), intended successor to the PET/CBM business line, cancelled after the Amiga acquisition.
 
-Part of the [Pre1990_computer_history](https://github.com/telperion2025/Pre1990_computer_history) emulation campaign. Follows the campaign house conventions: spec before code, [C]/[S]/[TBD] confidence marks, Python-first (Go fallback ladder if the hot core demands it), own emulators not wrappers.
+Part of the [Pre1990_computer_history](https://github.com/telperion2025/Pre1990_computer_history) emulation campaign. Follows the campaign house conventions: spec before code, [C]/[S]/[TBD] confidence marks, Python-first (Go fallback ladder if the hot core demands it).
+
+## Doctrine exceptions (recorded 2026-11-29)
+
+The C900 is a **recorded exception** to two campaign rules (see campaign `docs/03-methodology.md` §3.10):
+
+1. **Z8001 core provenance.** The campaign default is from-scratch, clean-room cores. The C900's Z8001 core is a **Python port of MAME's Z8000 core (BSD-3-Clause, credited in `cpu/_ops.py`)**. Rationale: the Z8000 has no public conformance corpus (no ZEX equivalent), the machine exists only as ~50 prototypes, and a ported behavioural baseline is the fastest route to a booting machine. Condition attached: the port must pass a Z8000 instruction conformance suite before ROM-level debugging is trusted, and translated-opcode bugs (six found already) are fixed in the port, not patched around in ROM execution.
+2. **ROM and disk images in-repo.** The campaign default (`§3.6`) is that copyrighted ROMs are never committed. The C900 repo stores ROM and disk images **for development only**, as an exception scoped to this machine.
 
 ## Status
 
-🚧 Tier 1 in progress — Z8001 core implemented (ported from MAME's BSD-3-Clause Z8000 core, 411 instruction handlers), boot ROM runs.
+🚧 Tier 1 in progress — Z8001 core implemented (MAME BSD-3 port, 411 instruction handlers), boot ROM runs but does not reach "K OK" yet (see [docs/03-debug-notes.md](docs/03-debug-notes.md)).
 
 - [x] Research dossier ([docs/01-research-dossier.md](docs/01-research-dossier.md))
 - [x] Emulation specification ([docs/02-emulation-spec.md](docs/02-emulation-spec.md))
-- [x] Z8001 core (Python, ~411 ops)
+- [x] Z8001 core (Python port of MAME's Z8000, ~411 ops)
+- [ ] Z8000 instruction conformance suite (precondition for trusting ROM-level debug)
 - [ ] MMU (Z8010) full translation
 - [ ] Device models (6545 console, WD1003 HDD, FDC, serial)
 - [ ] Coherent 0.7.3 boot
 
 ## Project success gate
 
-Coherent 0.7.3 (Z8000 port) boots from a disk image to a multi-user shell prompt, on an emulator whose every core is written from scratch.
+Coherent 0.7.3 (Z8000 port) boots from a disk image to a multi-user shell prompt, on an emulator whose device models (MMU, video, storage, serial) are all written from scratch in this campaign, on a CPU core of recorded provenance that passes the conformance suite.
 
 ## ROM and disk-image policy
 
-The previous rule prohibiting storage of ROM and disk images (including
-`.rom`, `.dsk` and similar) in this repository is **deprecated**. ROM and
-disk images may now be committed and stored here. They are used **purely for
-the purposes of development** of this emulator. Unless informed otherwise, all
-ROM and disk images in this repository are **presumed to be abandonware**. If
-you hold rights to an image and object to its presence, please open an issue
-and it will be removed promptly.
+ROM and disk images are stored in this repository **purely for development** of this emulator.
+
+- The **Coherent 0.7.3 disk images** derive from Mark Williams Coherent, open-sourced in 2015 under BSD-3-Clause; the provenance of the C900-specific 0.7.3 port against that release is tracked as an open item.
+- The **Commodore/MOS boot ROM dumps** remain Commodore copyright; they are committed here as a development-only exception scoped to this repo, not a claim of abandonware status.
+
+If you hold rights to an image and object to its presence, please open an issue and it will be removed promptly.
