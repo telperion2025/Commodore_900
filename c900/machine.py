@@ -30,7 +30,7 @@ def make_machine(config="server", ram_kb=1024, boot_roms=None):
     from c900.storage.hdc import HardDiskController
     from c900.mmu.z8010 import Z8010
 
-    cpu = Z8001Native()   # primary core; the MAME port needs z8000tbl.json, absent from the repo (differential reference only)
+    cpu = Z8001Native()   # primary core; the MAME port is a differential reference only (z8000tbl.json now committed)
     bus = Bus(cpu)
     serial = SccConsole()
     hdc = HardDiskController(

@@ -3346,43 +3346,24 @@ def Z7B_0000_1010(self):
 
     if not (self.fcw & F_S_N): self.irq_req |= Z8000_TRAP; return
 
+    # MBIT: set S when MI is asserted. The C900 ties MI asserted
+    # [S: Pleban's emulator; native core 3e semantics]. The original
+    # mechanical port left this handler as a bare privilege check.
+    self.set_s()
 
 def Z7B_dddd_1101(self):
 
     if not (self.fcw & F_S_N): self.irq_req |= Z8000_TRAP; return
 
-
-    if m_mi:
-
-        self.clr_z()
-
-        self.clr_s()
-
-        m_mo_out(CLEAR_LINE)
-
-        return
-
-
-
-
+    # MREQ rd: request the shared resource, wait for MI. The C900
+    # ties MI asserted and the grant is immediate, so the granted
+    # path sets S and Z [S: Pleban's emulator; native core 3e
+    # semantics]. The original mechanical port carried unbound
+    # m_mi / m_mo_out names (NameError in system mode); the MO pin
+    # is not modelled by this reference port, so only the flag
+    # effects are reproduced.
     self.set_z()
-
-    m_mo_out(ASSERT_LINE)
-
-    if m_mi:
-
-        self.set_s()
-
-
-
-
-    else:
-
-
-            self.clr_s()
-
-            m_mo_out(CLEAR_LINE)
-
+    self.set_s()
 
 
 

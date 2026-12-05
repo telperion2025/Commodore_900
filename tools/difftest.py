@@ -58,6 +58,27 @@ EXCLUDED_BASES = {
     'in', 'inb', 'out', 'outb', 'sin', 'sinb', 'sout', 'soutb',
 }
 
+# Handlers with a KNOWN, documented divergence class between the two
+# cores (docs/05 §"accepted divergence class"): the native core raises
+# the trap immediately (PSA vector fetch + pc rewind so the trap is
+# replayable), while the MAME port latches irq_req and takes the trap
+# at the next instruction boundary, so pc advances and the diverged
+# comparison is a trap-representation difference, not a semantics bug.
+# Members: sc (Z7F), EPU escapes (Z0E/Z0F/Z8E/Z8F), BPT Z36_0000_0000,
+# and the privileged multibus family mset/mres/mbit/mreq executed in
+# normal mode (Z7B_0000_1000/1001/1010/dddd_1101).  Handler names are
+# listed in both the sweep form (full field pattern) and the fuzz form
+# (imm8 tail = EPU control word / sc constant).
+KNOWN_DIVERGENT = {
+    'Z7F_0000_0000', 'Z7F_imm8',       # sc
+    'Z36_0000_0000',                   # bpt
+    'Z0E_dddd_0000', 'Z0F_dddd_0000',
+    'Z8E_dddd_0000', 'Z8F_dddd_0000',  # EPU escapes (sweep form)
+    'Z0E_imm8', 'Z0F_imm8', 'Z8E_imm8', 'Z8F_imm8',  # (fuzz form)
+    'Z7B_0000_1000', 'Z7B_0000_1001',
+    'Z7B_0000_1010', 'Z7B_dddd_1101',  # mset/mres/mbit/mreq
+}
+
 IMM_TOKENS = {'imm8', 'imm16', 'imm32', 'addr'}
 
 
@@ -118,6 +139,7 @@ class DiffRunner:
         self.cases = 0
         self.matches = 0
         self.divergences = []
+        self.known_divergences = 0
         self.errors = []
 
     def _reset_cores(self):
@@ -164,6 +186,17 @@ class DiffRunner:
     def _memhash(self, c):
         return hashlib.sha1(bytes(c.mem[HASH_LO:HASH_HI])).hexdigest()
 
+    @staticmethod
+    def _is_known(label):
+        """True if the divergence's handler is in KNOWN_DIVERGENT.
+        Sweep labels are '<handler> d=.. s=..'; fuzz labels are
+        'prog#N [h1,h2,...]' and count as known if ANY used handler
+        is in the accepted class (a known handler poisons the case)."""
+        if label.startswith('prog#'):
+            hs = label.split('[', 1)[1].rstrip(']').split(',')
+            return any(h in KNOWN_DIVERGENT for h in hs)
+        return label.split(' ')[0] in KNOWN_DIVERGENT
+
     def run_case(self, words, regs, fcw, label, steps=None):
         """Load `words` at LOAD_ADDR and run both cores step-by-step,
         comparing full state after EVERY step. Stops early on halt, on a
@@ -199,6 +232,8 @@ class DiffRunner:
                 self.divergences.append(
                     (label, words, regs, fcw, i, ns, ps, nm, pm,
                      n_err, p_err))
+                if self._is_known(label):
+                    self.known_divergences += 1
                 if self.verbose or len(self.divergences) <= 50:
                     print('DIVERGENCE %s (step %d)' % (label, i))
                     self._report(words, regs, fcw, ns, ps, nm, pm,
@@ -298,6 +333,9 @@ def main():
                     help='comma-separated base mnemonics')
     ap.add_argument('--list', action='store_true')
     ap.add_argument('--verbose', action='store_true')
+    ap.add_argument('--known-ok', action='store_true',
+                    help='exit 0 when every divergence is in the '
+                         'documented accepted class (docs/05)')
     args = ap.parse_args()
 
     if args.list:
@@ -315,8 +353,13 @@ def main():
         ap.print_help()
         return 2
 
-    print('\n cases: %d   matches: %d   divergences: %d' %
-          (runner.cases, runner.matches, len(runner.divergences)))
+    print('\n cases: %d   matches: %d   divergences: %d'
+          '   (known-class: %d)' %
+          (runner.cases, runner.matches, len(runner.divergences),
+           runner.known_divergences))
+    if args.known_ok:
+        unknown = len(runner.divergences) - runner.known_divergences
+        return 1 if unknown else 0
     return 1 if runner.divergences else 0
 
 

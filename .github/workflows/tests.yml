@@ -12,6 +12,8 @@ jobs:
           python-version: "3.11"
       - name: Byte-compile every source file
         run: python3 -m compileall -q c900 tests tools
+      - name: Regenerate tables and check committed copies
+        run: python3 tools/gen_tables.py --check
       - name: Run all suites
         run: |
           python3 tests/run_all.py 2>&1 | tee runlog.txt
@@ -23,3 +25,5 @@ jobs:
           total=$(grep -c "SKIP:" runlog.txt || true)
           echo "skips: $total (expected 3 on a fresh clone)"
           [ "$total" -le 3 ] || { echo "unexpected skips"; exit 1; }
+      - name: Differential oracle smoke run (MAME port)
+        run: python3 tools/difftest.py --fuzz 500 --known-ok

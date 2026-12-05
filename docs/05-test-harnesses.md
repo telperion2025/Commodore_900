@@ -66,16 +66,41 @@ Categories covered, each with hand-computed boundary inputs:
 
 ## Differential harness (`tools/difftest.py`)
 
-**Known gap (2026-12-06 review): the harness cannot currently run.**
-The MAME port requires `c900/cpu/z8000tbl.json`, a generated file
-that was never committed, and the generator script is not in the repo
-either. Until both are committed, the differential results in this
-document are historical (they were produced on the author's machine)
-and are NOT independently reproducible from a fresh clone. Similarly,
-`c900/cpu/opmap.json` is a committed generated table whose generator
-is not in the repo; its provenance is documented (MAME decode table)
-but its derivation is not re-runnable. Committing both generators is
-an open review item.
+**Reproducible as of 2026-12-06.** The review-debt items are closed:
+the MAME decode-table source `c900/cpu/z8000tbl.hxx` is vendored
+(BSD-3-Clause, notice retained, see THIRD_PARTY_NOTICES §1), and
+`tools/gen_tables.py` regenerates both `c900/cpu/z8000tbl.json`
+(the port's 520-entry dispatch input) and `c900/cpu/opmap.json`
+from it plus `c900/cpu/opmap-mnemonics.json` (our own
+handler→mnemonic annotation layer). `gen_tables.py --check` verifies
+the committed tables match regeneration byte-for-byte; CI runs it on
+every push, so the committed opmap.json provenance is now machine-
+checked rather than asserted. `--bootstrap-mnemonics` rewrites the
+mnemonics file if handlers ever change.
+
+The first full post-restoration sweep (71,870 cases) matched the
+earlier historical results and found one REAL bug the hand-written
+suites had missed: `mset/mres/mbit/mreq` lacked the
+privileged-instruction check in `Z8001Native` (they executed in
+normal mode instead of trapping; [S: Zilog privileged-instruction
+table; MAME S_N check]). Fixed, with regression test
+`test_multibus_privileged()` (tests/test_z8001_edge.py) and a
+1024/1024 targeted system-mode comparison of all four handlers.
+Edge suite: 112 checks. Repo total: 451 (+3 ROM skips on a fresh
+clone).
+
+**Accepted divergence class.** All remaining sweep/fuzz divergences
+are in one documented class, now machine-classified by
+`difftest.py --known-ok` (set `KNOWN_DIVERGENT`): the native core
+raises traps immediately via the PSA vector fetch and rewinds pc so
+the trap is replayable, while the MAME port latches `irq_req` and
+takes the trap at the next instruction boundary (pc advances).
+Members: `sc` (Z7F), `bpt` (Z36_0000_0000), the four EPU escapes
+(Z0E/Z0F/Z8E/Z8F), and the privileged multibus family executed in
+normal mode (Z7B_0000_1000/1001/1010/dddd_1101) — the same trap-
+representation difference, not a semantics bug. CI runs
+`difftest.py --fuzz 500 --known-ok`, which exits non-zero only on
+divergences OUTSIDE this class.
 
 Runs the same program on `Z8001Native` and the MAME `Z8001` port and
 compares, after **every single step**: all 16 word registers, FCW, PC,

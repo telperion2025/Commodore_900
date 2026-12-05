@@ -554,6 +554,44 @@ def test_reserved_trap_pc_rollback():
     check('reserved trap PC rollback', c.pc == 0x1000, hex(c.pc))
 
 
+def test_multibus_privileged():
+    # The multibus family (mset/mres/mbit/mreq) is PRIVILEGED
+    # [S: Zilog Z8000 CPU Technical Manual privileged-instruction
+    # table; MAME z8000ops.hxx S_N checks]. Found by the restored
+    # differential oracle (2026-12-06): the native core executed
+    # them in normal mode while the port trapped. In normal mode
+    # they must raise TRAP_PRIVILEGED with flags untouched; in
+    # system mode mbit sets S and mreq sets S+Z (C900 MI pin tied
+    # asserted, grant immediate [S: Pleban]).
+    c = fresh()
+    step(c, [asm('Z7B_0000_1000')])                 # mset, normal mode
+    check('mset traps outside system mode',
+          c.trap_req == TRAP_PRIVILEGED, repr(c.trap_req))
+    c = fresh()
+    step(c, [asm('Z7B_0000_1001')])                 # mres, normal mode
+    check('mres traps outside system mode',
+          c.trap_req == TRAP_PRIVILEGED, repr(c.trap_req))
+    c = fresh()
+    step(c, [asm('Z7B_0000_1010')])                 # mbit, normal mode
+    check('mbit traps outside system mode',
+          c.trap_req == TRAP_PRIVILEGED, repr(c.trap_req))
+    c = fresh()
+    step(c, [asm('Z7B_dddd_1101', d=0)])            # mreq, normal mode
+    check('mreq traps outside system mode',
+          c.trap_req == TRAP_PRIVILEGED, repr(c.trap_req))
+
+    c = fresh()
+    c.fcw = F_SN
+    step(c, [asm('Z7B_0000_1010')])                 # mbit, system mode
+    check('mbit sets S (MI tied asserted)', c.fcw & F_SN and c.fcw & F_S,
+          hex(c.fcw))
+    c = fresh()
+    c.fcw = F_SN
+    step(c, [asm('Z7B_dddd_1101', d=0)])            # mreq, system mode
+    check('mreq granted: S and Z set',
+          c.fcw & F_SN and c.fcw & F_S and c.fcw & F_Z, hex(c.fcw))
+
+
 def main():
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith('test_') and callable(f)]

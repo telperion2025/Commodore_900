@@ -2447,19 +2447,28 @@ def i_tccb(c, op, f):
 
 @_I('mset')
 def i_mset(c, op, f):
-    # claim the shared resource: drive MO (multi-micro output) low
+    # claim the shared resource: drive MO (multi-micro output) low.
+    # PRIVILEGED [S: Zilog Z8000 CPU Technical Manual privileged-
+    # instruction table; MAME z8000ops.hxx MSET's S_N check]
+    if c._priv():
+        return
     c.mo = True
 
 
 @_I('mres')
 def i_mres(c, op, f):
-    # release the shared resource: MO returns high
+    # release the shared resource: MO returns high. PRIVILEGED [S: as mset]
+    if c._priv():
+        return
     c.mo = False
 
 
 @_I('mbit')
 def i_mbit(c, op, f):
-    # test MI: set S when the pin is asserted (tied low on the C900)
+    # test MI: set S when the pin is asserted (tied low on the C900).
+    # PRIVILEGED [S: as mset]
+    if c._priv():
+        return
     if c.mi:
         c.fcw |= F_S
     else:
@@ -2469,7 +2478,10 @@ def i_mbit(c, op, f):
 @_I('mreq')
 def i_mreq(c, op, f):
     # request: drive MO low, wait for MI; on the C900 the grant is
-    # immediate (single micro), so the granted path sets S and Z
+    # immediate (single micro), so the granted path sets S and Z.
+    # PRIVILEGED [S: as mset]
+    if c._priv():
+        return
     c.mo = True
     if c.mi:
         c.fcw |= F_S | F_Z
