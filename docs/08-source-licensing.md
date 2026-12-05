@@ -1,0 +1,88 @@
+# 08 — Source Acknowledgements and Licensing
+
+This project is a hobbyist emulator of a cancelled 1983–85 machine, with
+no commercial intent. It nonetheless stands on other people's work; this
+document is the single consolidated record of every external source
+used, its licence, and how it is used here. House convention: visible
+errors, credit your arbiters, never guess hardware — this doc is the
+credit ledger that rule requires. Per-item credits also live where the
+material is used (docs/01, 06, 07 and code headers).
+
+## 1. Reverse-engineering and ROM material
+
+### Poul-Henning Kamp — PyReveng3 (github.com/bsdphk/PyReveng3)
+
+- **Licence:** BSD-2-Clause ("ALL RIGHTS RESERVED" header with the
+  standard BSD redistribution terms; LICENSE file in the repo root).
+- **What we use:**
+  - The **C900 EPROM dumps** in `examples/CBM900/` — his dumps of the
+    datamuseum.dk machine's boot ROMs (hi/low byte pair), keyboard
+    controller, character generator, floppy controller and WDC MCU.
+    These are the primary conformance input for milestones 3+. Checksums
+    and fetch path in docs/07 §1; the binaries are **not** committed to
+    this repo (see §3 below).
+  - The **annotated reverse-engineering** in
+    `examples/CBM900/example_boot.py` (label tables, MMU SIO port symbol
+    maps, the `z8010_mmu()` port encoding) and `pyreveng/cpu/z8000.py`.
+    The memory-map facts in docs/07 are credited to this RE [S].
+  - The **PyReveng3 toolchain itself** (pyreveng mem/listing/data/cpu
+    modules) was run locally to produce the disassembly listing behind
+    docs/07. The toolchain code is not vendored into this repo; the
+    analysis output is expressed in our own docs. If code derived from
+    PyReveng3 ever lands in `tools/`, it must retain PHK's copyright
+    notice and BSD-2-Clause terms.
+- **Status of the dumps:** the EPROM images themselves are Commodore/MOS
+  firmware copyright; PHK's licence covers his RE *code*, not the
+  firmware. Firmware handling follows the README's development-only
+  policy.
+
+### datamuseum.dk — DDHF / Dansk Datahistorisk Forening
+
+- **Licence:** the CBM900 wiki text is published by DDHF for research;
+  no explicit licence stated on the wiki pages. **Cited, not copied** —
+  docs/07 §7 states the MOS8716/WD1003/6508+8723 facts in our own
+  words with the wiki credited. The physical machine (serial
+  OC154-02) is the source of PHK's dumps.
+- **What we use:** board-architecture facts, ROM provenance, HDD/floppy
+  controller details; the recovered Coherent kernel source (BitArchive
+  aa/cbm900, Bits:30001972) as the future driver-source validation
+  reference (docs/02 §3).
+
+### zimmers.net, vintagecomputer.ca, floodgap.com, Wikipedia
+
+- Brochures, hardware-spec scans and historical notes consulted during
+  the research dossier (docs/01); cited per fact, no bulk copying.
+
+## 2. Datasheets and code references
+
+| Source | Licence | Use |
+|---|---|---|
+| Zilog **Z8010 MMU Product Specification** (Apr 1985), Z8000 Family Data Book (1988), Z8000 CPU Technical Manual (Mar 81) — bitsavers/ archive.org scans | Zilog datasheets; historical documents reproduced by archive sites; quoted within fair research use, credited per fact | Primary arbiter for the Z8001 core and Z8010 MMU semantics (docs/04, 06; [S] marks) |
+| **MAME Z8000 core** (Juergen Buchmueller, Ernesto Corvi) | BSD-3-Clause | Instruction-encoding tables (`c900/cpu/opmap.json`, credited in header); behavioural reference for the differential harness; the `c900/cpu/z8001.py` + `_ops.py` port is a recorded doctrine exception |
+| **MAME C900 driver** (`src/mame/commodore/c900.cpp`) | BSD-3-Clause | Config reference only; it does not model the Z8010 |
+| **PyReveng3** (PHK) | BSD-2-Clause | See §1 |
+| **Coherent 0.7.3** (Mark Williams Company) | BSD-3-Clause since the 2015 open-source release | Disk images in `assets/` for boot testing; provenance of the C900-specific port tracked as an open item (README) |
+| Frank Hughes **C900 Hardware Spec** (1985) scan | Commodore internal document, scan on archive.org | Consulted in docs/01; cited facts only |
+
+## 3. ROM/disk binaries in this repository
+
+- **In the repo:** the three Coherent 0.7.3 disk images
+  (`assets/Coherent.*.bin`) under the README development-only policy;
+  Coherent's code is BSD-3-Clause, their C900-specific port provenance
+  remains an open item.
+- **Not in the repo:** the six C900 EPROM dumps (boot, keyboard,
+  chargen, floppy, WDC). They were committed once and reverted when
+  the upload path was shown to corrupt binaries; docs/07 §1 records
+  their MD5s and the PyReveng3 fetch path. If they are committed
+  later, they remain Commodore/MOS copyright, development-only, with
+  the takedown offer in the README standing.
+
+## 4. This project's own code
+
+Python stdlib only, from-scratch models (Z8001 native core, Z8010 MMU,
+future device models). No GPL or copyleft material is incorporated.
+The MAME-derived encoding table and the (optional) MAME-port reference
+core are BSD-3-Clause-credited and isolated in `c900/cpu/`.
+
+*Compiled 2026-12-05, milestone 3a. This file is updated whenever a new
+external source becomes an arbiter.*

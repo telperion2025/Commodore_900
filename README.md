@@ -34,6 +34,7 @@ ROM and disk images are stored in this repository **purely for development** of 
 
 - The **Coherent 0.7.3 disk images** derive from Mark Williams Coherent, open-sourced in 2015 under BSD-3-Clause; the provenance of the C900-specific 0.7.3 port against that release is tracked as an open item.
 - The **Commodore/MOS boot ROM dumps** remain Commodore copyright; they are committed here as a development-only exception scoped to this repo, not a claim of abandonware status.
+- **All external sources, their licences and how they are used are recorded in [docs/08-source-licensing.md](docs/08-source-licensing.md)** — including PHK's PyReveng3 RE (BSD-2-Clause) and the datamuseum.dk/DDHF material behind the milestone-3a memory map. The EPROM dumps themselves are not currently committed (upload-path corruption; checksums and fetch path in docs/07 §1).
 
 **Synthetic-alternative mandate:** wherever possible, synthetic (reverse-engineered, clean-room) ROM and disk images are to be created as alternatives, validated against the real dumps. The real dumps remain the conformance oracle; the synthetic versions make routine development and testing independent of the copyrighted material.
 
