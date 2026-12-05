@@ -98,7 +98,7 @@ Ring buffer of last 200 `(step, PC, R4, FCW)` tuples. Dumps trace when same PC s
 | `c900/cpu/z8001.py` | CPU core, helpers, reset/step |
 | `c900/cpu/_ops.py` | 411 translated instruction handlers |
 | `c900/machine.py` | Machine config, device wiring |
-| `c900/video/crtc6545.py` | 6545 CRTC (register file + text output) |
+| `c900/video/crtc6545.py` | MOS 6545-1 CRTC (register file + character-clock counters, 4a) |
 | `c900/storage/hdc.py` | WD1003 HDD controller |
 | `c900/serial.py` | Keyboard/serial (returns '1'/'9' sequence) |
 | `c900/cli.py` | CLI with `--trace` flag |

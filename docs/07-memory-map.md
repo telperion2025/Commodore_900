@@ -187,8 +187,19 @@ per docs/02 §1.5 [C]. The port-test table at ROM 0x01000C26
 (Pstructs >HHH, e.g. (768,307,33280)) is the diagnostic's expected
 read/write/mask triples per tested port — full decode [TBD 3e].
 
-6845-1 CRTC parameter table at ROM 0x434A (HD6845_PARAMS, 18 entries)
-[C — PHK `hd6845_tab`]; the hi-res char generator table at 0x45FE
+6845-1 CRTC parameter table at ROM 0x434A (HD6845_PARAMS, **16**
+word entries of (register << 8) | value, R0-R15) [C — PHK
+`hd6845_tab`; values dumped from the boot EPROMs]: R0=0x61, R1=0x50
+(80 columns), R2=0x52, R3=0x0F, R4=0x19, R5=0x06, R6=0x19 (25 rows),
+R7=0x19, R8=0x02, R9=0x0D (14 scan lines per cell), R10=0x0B,
+R11=0x0C, R12-R15=0 — an H-19-style 80×25 frame. The chip is the
+Commodore Semiconductor Group **MOS 6545-1** [S — MOS 6545-1 data
+sheet: 5-bit address register; R0-R11 write-only, R12-R17 read back
+(6/8-bit masks); status register with VBLANK (0x40) and LPEN (0x20)
+bits, LPEN clears on R16/R17 read; R3 VSYNC width 0 = 16 lines;
+/RES clears the scan counters, not the register file; R31 never
+drives the bus]. Model: `c900/video/crtc6545.py` (4a). The hi-res
+char generator table at 0x45FE
 (CHARGEN, 8x26 cells, 14 px wide) [C — PHK `chargendata`].
 
 ## 6. Interrupt/vector area

@@ -134,7 +134,19 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
 **Milestone 4 — 6545-1 console**
 
 - 4a. CRTC register model (all 18 registers + address counters).
-  *Gate: register-level tests.*
+  **DONE** (2026-12-05): `c900/video/crtc6545.py` — MOS 6545-1
+  register file per the Commodore Semiconductor Group data sheet
+  (5-bit address register, R0-R17 with R0-R11 write-only and
+  R12-R17 read-back at 6/8-bit masks, status register with VBLANK/
+  LPEN bits, LPEN latch clears on R16/R17 read, /RES clears the
+  scan counters but not the registers) plus the character-clock
+  counter model (h/row/ra/MA walk, field = (R4+1)×(R9+1) scan
+  lines + R5 adjust lines, MA reload from the start address each
+  field) and the boot ROM's own HD6845 parameter table at ROM
+  0x434A (16 word entries, R0=0x61…R15=0 → 80×25, 14-line cells).
+  *Gate met: `tests/test_crtc6545.py` (36 checks) in run_all.* Not
+  yet wired into make_machine — the C900 server-console CRTC port
+  addresses are [TBD 4b], where the model + renderer land.
 - 4b. Screen refresh from video RAM to framebuffer. *Gate: static
   text renders.*
 - 4c. H-19 terminal behaviours from the recovered kernel driver
@@ -188,5 +200,5 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
 - github.com/bsdphk/PyReveng3 (FDC RE)
 - bitsavers Z8000 CPU Technical Manual (Mar81)
 
-*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console).*
+*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console). v1.6.1 (4a): the 6545-1 CRTC register model landed (c900/video/crtc6545.py + tests/test_crtc6545.py); docs/07's HD6845_PARAMS entry count corrected to 16.*
 

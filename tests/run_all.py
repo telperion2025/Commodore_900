@@ -22,6 +22,7 @@ SUITES = [
     ('block-io', 'test_z8001_block_io.py'),
     ('board', 'test_board_reset.py'),
     ('cio', 'test_cio_keyboard.py'),
+    ('crtc', 'test_crtc6545.py'),
     ('trap-ack', 'test_trap_ack.py'),
     ('cli', 'test_cli.py'),
 ]
