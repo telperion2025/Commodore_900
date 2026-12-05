@@ -37,19 +37,15 @@ elif 'handlers' in _raw:
 else:
     OPMAP = {int(k): v for k, v in _raw.items()}
 
-# Base mnemonics deliberately NOT implemented yet (raise MachineError).
-DEFERRED = {
-    'cps', 'cpsb', 'cpsl', 'cpsir', 'cpsdr', 'cpsibr', 'cpsdbr', 'cpsirb',
-    'cpsdrb', 'cpsi', 'cpsd', 'cpsib', 'cpsdb',
-    'inir', 'indir', 'otir', 'otdr', 'ini', 'ind', 'outi', 'outd', 'sinir',
-    'sindr', 'sotir', 'sotdr', 'sini', 'sind', 'souti', 'soutd',
-    'inib', 'indb', 'outib', 'outdb', 'sinib', 'sindb', 'soutib', 'soutdb',
-    'ldib', 'lddb', 'cpib', 'cpdb', 'cpirb', 'cpdrb',
-    'mreq', 'mrd', 'mwr', 'mbit', 'mres', 'mset',
-    'epu',
-    'rsvd36', 'rsvd38', 'rsvd78', 'rsvd7e', 'rsvd9d', 'rsvd9f',
-    'rsvdb9', 'rsvdbf', 'rsvd',
-}
+# Base mnemonics deliberately NOT implemented. EMPTY since the
+# 100%-coverage pass (3f-prep): every base the table dispatches is
+# implemented, so the coverage check now fails if any family
+# regresses to unimplemented. Kept as a set (not deleted) so the
+# coverage test's intent stays explicit. Repeat forms (ini/otir/...)
+# and byte variants share their family's base mnemonic in opmap.json,
+# so they are covered by the base check; the 'rsvdXX' pseudo-mnemonics
+# were table artefacts, not dispatched bases.
+DEFERRED = set()
 
 
 # ============================================================ assembler
@@ -870,12 +866,14 @@ def test_flag_ops():
 # ============================================================ system
 
 def test_ldctl():
-    # ldctl rd,ctrl : read FCW (ctrl=2)
+    # ldctl rd,ctrl : read FCW (ctrl=2). FCW is architecturally 16
+    # bits [S: Z8000 CPU Technical Manual table 6-2], so the register
+    # must hold the low word of the core's fcw exactly.
     c = fresh()
     op = asm('Z7D_dddd_0ccc', d=4, c=2)
     step(c, [op])
-    check('ldctl read FCW', c.rw(4) == c.fcw & 0xFFFF or c.rw(4) == c.fcw,
-          hex(c.rw(4)))
+    check('ldctl read FCW', c.rw(4) == c.fcw & 0xFFFF,
+          'rw4=%s fcw=%s' % (hex(c.rw(4)), hex(c.fcw)))
 
     # ldctlb rbd,flags : fcw low byte masked to 0xFC
     c = fresh()

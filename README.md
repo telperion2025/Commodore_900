@@ -8,19 +8,19 @@ Part of the [Pre1990_computer_history](https://github.com/telperion2025/Pre1990_
 
 The C900 is a **recorded exception** to two campaign rules (see campaign `docs/03-methodology.md` §3.10):
 
-1. **Z8001 core provenance.** The campaign default is from-scratch, clean-room cores. An initial **Python port of MAME's Z8000 core (BSD-3-Clause, credited in `c900/cpu/_ops.py`)** was used as a behavioural bootstrap. As of milestone 1 the **primary core is from scratch** (`c900/cpu/z8001_native.py`): its instruction encodings are derived from the MAME decode table (credited, `c900/cpu/opmap.json`), and its conformance suite passes 101/101. The MAME port is retained as a differential reference only.
-2. **ROM and disk images in-repo.** The campaign default (`§3.6`) is that copyrighted ROMs are never committed. The C900 repo stores ROM and disk images **for development only**, as an exception scoped to this machine.
+1. **Z8001 core provenance.** The campaign default is from-scratch, clean-room cores. An initial **Python port of MAME's Z8000 core (BSD-3-Clause, credited in `c900/cpu/_ops.py`, notices in `THIRD_PARTY_NOTICES.md`)** was used as a behavioural bootstrap. As of milestone 1 the **primary core is from scratch** (`c900/cpu/z8001_native.py`): its instruction encodings are derived from the MAME decode table (credited, `c900/cpu/opmap.json`), and its conformance suite passes 129/129. The MAME port is retained as a differential reference only.
+2. **Disk images in-repo (ROMs excepted).** The campaign default (`§3.6`) is that copyrighted ROMs are never committed. As a scoped exception, the C900 repo commits the **Coherent 0.7.3 disk images** for development only. The **boot EPROM dumps are NOT committed** (the upload path was shown to corrupt binaries); their MD5s and fetch path are in docs/07 §1, and the three real-ROM test checks skip on a fresh clone.
 
 ## Status
 
-🚧 Tier 1 — **milestones 1-3a..3e complete (2026-12-05)**: the from-scratch Z8001 native core (`c900/cpu/z8001_native.py`, Python stdlib only) has **100% instruction coverage** and passes 442 checks across 7 suites (see [docs/04-conformance-suite.md](docs/04-conformance-suite.md)). The **real boot ROM boots on the reconstructed board**: it prints its banner, `Memory test: 1024K OK` and the CIO1 register-test line on the SCC console, and halts in the getchar keyboard-wait. The earlier MAME BSD-3 port (`c900/cpu/z8001.py` + `_ops.py`) is retained as a differential reference only. **Next: milestone 3f** — keyboard input (SCC Rx-ready), real Z80C30 SCC + Z8036 CIO models, monitor menu, then Coherent boot (see [docs/02-emulation-spec.md](docs/02-emulation-spec.md) §4).
+🚧 Tier 1 — **milestones 1-3a..3e + 3f-prep complete (2026-12-05/06)**: the from-scratch Z8001 native core (`c900/cpu/z8001_native.py`, Python stdlib only) has **100% dispatched-opcode coverage** and passes **445 checks across 8 suites** (conformance 129, edge 106, mmu 75, mmu-wiring 27, block-io 19, board 26, trap-ack 60, cli 3) via `python3 tests/run_all.py` — 442 of those on a fresh clone, where the 3 real-ROM checks skip until the EPROMs are fetched per docs/07 §1 (see [docs/04-conformance-suite.md](docs/04-conformance-suite.md)). The **real boot ROM boots on the reconstructed board**: it prints its banner, `Memory test: 1024K OK` and the CIO1 register-test line on the SCC console, and halts in the getchar keyboard-wait. The earlier MAME BSD-3 port (`c900/cpu/z8001.py` + `_ops.py`) is retained as a differential reference only. **Next: milestone 3f** — keyboard input (SCC Rx-ready), real Z80C30 SCC + Z8036 CIO models, monitor menu, then Coherent boot (see [docs/02-emulation-spec.md](docs/02-emulation-spec.md) §4).
 
 - [x] Research dossier ([docs/01-research-dossier.md](docs/01-research-dossier.md))
 - [x] Emulation specification ([docs/02-emulation-spec.md](docs/02-emulation-spec.md))
 - [x] Z8001 core — from-scratch native core (primary), MAME port demoted to differential reference
-- [x] Z8000 instruction conformance suite ([tests/test_z8001_conformance.py](tests/test_z8001_conformance.py), 101 checks green)
-- [ ] Boot ROM on the native core
-- [ ] MMU (Z8010) full translation
+- [x] Z8000 instruction conformance suite ([tests/test_z8001_conformance.py](tests/test_z8001_conformance.py), 129 checks green; coverage check enforces every dispatched base)
+- [x] Boot ROM on the native core (3e: real EPROMs boot to diagnostic output)
+- [x] MMU (Z8010) full translation (3b/3d: SIO wiring + segment-trap acknowledge cycle)
 - [ ] Device models (6545 console, WD1003 HDD, FDC, serial)
 - [ ] Coherent 0.7.3 boot
 
@@ -33,8 +33,8 @@ Coherent 0.7.3 (Z8000 port) boots from a disk image to a multi-user shell prompt
 ROM and disk images are stored in this repository **purely for development** of this emulator. This policy exists because **actual ROMs are necessary to develop quickly and to test fidelity** — against a machine with no other reference implementation, only the real dumps can answer "is the emulator right".
 
 - The **Coherent 0.7.3 disk images** derive from Mark Williams Coherent, open-sourced in 2015 under BSD-3-Clause; the provenance of the C900-specific 0.7.3 port against that release is tracked as an open item.
-- The **Commodore/MOS boot ROM dumps** remain Commodore copyright; they are committed here as a development-only exception scoped to this repo, not a claim of abandonware status.
-- **All external sources, their licences and how they are used are recorded in [docs/08-source-licensing.md](docs/08-source-licensing.md)** — including PHK's PyReveng3 RE (BSD-2-Clause) and the datamuseum.dk/DDHF material behind the milestone-3a memory map. The EPROM dumps themselves are not currently committed (upload-path corruption; checksums and fetch path in docs/07 §1).
+- The **Commodore/MOS boot ROM dumps** remain Commodore copyright. They are **not committed** (the GitHub upload path corrupted binaries; MD5s and the PyReveng3 fetch path are in docs/07 §1) — fetching them locally for development is a development-only use scoped to this repo, not a claim of abandonware status.
+- **All external sources, their licences and how they are used are recorded in [docs/08-source-licensing.md](docs/08-source-licensing.md)** — including PHK's PyReveng3 RE (BSD-2-Clause) and the datamuseum.dk/DDHF material behind the milestone-3a memory map. Third-party notice texts are reproduced in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 **Synthetic-alternative mandate:** wherever possible, synthetic (reverse-engineered, clean-room) ROM and disk images are to be created as alternatives, validated against the real dumps. The real dumps remain the conformance oracle; the synthetic versions make routine development and testing independent of the copyrighted material.
 

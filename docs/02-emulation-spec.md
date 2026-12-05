@@ -27,7 +27,7 @@ House conventions: spec before code, [C]/[S]/[TBD] confidence marks, Python-firs
 ### 1.4 Storage
 - **Floppy:** 5.25" quad-density 1.2 MB, SFD-1000-similar custom drive. [C] Controller model from PyReveng3's CBM900 FDC reverse engineering. [C]
 - **Hard disk:** WD1003-class controller [C]; 20 MB min (ST-225 / Miniscribe 3425), 40/67 MB options. [C]
-  - **Image geometry (fixed by datamuseum MFM capture):** iSBC-214-style format, 17 sectors, 4 heads, 616 cylinders, 512 B/sector, header CRC 0x1021, data CRC 0x140a0445. [C]
+  - **Image geometry (fixed by datamuseum MFM capture):** iSBC-214-style format, 17 sectors, 4 heads, 616 cylinders, 512 B/sector, header CRC 0x1021, data CRC 0x140a0445. [C] [TBD 3f: `c900/storage/hdc.py` currently carries a 612-cylinder placeholder — reconcile against the MFM capture before the disk-boot milestone.]
   - **No controller interrupts** — the Z8001 polls the command block done flag. Model the polling. [C]
   - Container: sector image + sidecar header carrying the geometry, so multiple HDD options coexist.
 - Custom C900 partitioning, different from the PC scheme. [C]
@@ -37,7 +37,7 @@ House conventions: spec before code, [C]/[S]/[TBD] confidence marks, Python-firs
 
 ### 1.6 Software
 - **Coherent v0.7.3** (some 0.7.2), Mark Williams clean-room Unix clone, ~V7. Four floppies: lo-res boot, hi-res boot, common volumes 2-3. [C]
-- Coherent is BSD-3-Clause open source since 2015 [C]. Boot ROMs and Coherent media are included in `assets/` for development (Commodore 900 is abandonware; ROMs are Commodore firmware, Coherent is Mark Williams BSD-3-Clause). House policy on commercial ROMs deprecated for this project.
+- Coherent is BSD-3-Clause open source since 2015 [C]. The Coherent media are committed in `assets/` for development; the boot EPROM dumps are NOT committed (upload-path corruption; MD5s and fetch path in docs/07 §1) and remain Commodore/MOS firmware — development-only use, no abandonware claim (README policy).
 
 ## 2. Emulator architecture (Python-first)
 
@@ -80,7 +80,7 @@ Key decisions:
 | 0 | Asset collection: ROMs, Coherent disks, kernel source inventory, memory map reconstruction | Asset register entry |
 | 1 | Z8001 core passes instruction test suite | Tier 1 CPU |
 | 2 | Z8010 MMU + system/normal mode translation correct | Protected modes work |
-| 3 | ROMs boot to diagnostic output | Tier 1 machine (3a memory map + 3b MMU wiring + 3c board skeleton + 3d trap-ack + **3e first output, DONE 2026-12-05** — the real boot ROM prints its banner, `Memory test: 1024K OK` and the CIO1 register-test line on the SCC console and halts in the getchar keyboard-wait; root causes fixed: LDM store form, mbit family, block-family semantics re-pinned to Michal Pleban's emulator, presence-aware memory with open-bus 0xFF, single Z8010 at port-lows 0xFC/0xF8 → docs/06 §9-10, docs/07 §11; **3f-prep DONE 2026-12-05, commit 22254be: 100% instruction coverage** — ZB8 translate family, EPU extended-instruction escapes (architectural EPU trap, pushed PC = second word), BPT vector pinned to the TRAP PSA entry [S: MAME Z36_0000_0000]; suites 442 checks all green (conformance 129, edge 106, mmu 75, mmu-wiring 27, block-io 19, board 26, trap-ack 60); **remaining: 3f keyboard input + real Z80C30 SCC + Z8036 CIO semantics → monitor menu**, then the Coherent boot path) |
+| 3 | ROMs boot to diagnostic output | Tier 1 machine (3a memory map + 3b MMU wiring + 3c board skeleton + 3d trap-ack + **3e first output, DONE 2026-12-05** — the real boot ROM prints its banner, `Memory test: 1024K OK` and the CIO1 register-test line on the SCC console and halts in the getchar keyboard-wait; root causes fixed: LDM store form, mbit family, block-family semantics re-pinned to Michal Pleban's emulator, presence-aware memory with open-bus 0xFF, single Z8010 at port-lows 0xFC/0xF8 → docs/06 §9-10, docs/07 §11; **3f-prep DONE 2026-12-05, commit 22254be: 100% instruction coverage** — ZB8 translate family, EPU extended-instruction escapes (architectural EPU trap, pushed PC = second word), BPT vector pinned to the TRAP PSA entry [S: MAME Z36_0000_0000]; suites 445 checks all green, 8 suites (conformance 129, edge 106, mmu 75, mmu-wiring 27, block-io 19, board 26, trap-ack 60, cli 3 — the cli suite added in the 2026-12-06 review pass; on a fresh clone without the uncommitted EPROMs, 442 pass and 3 real-ROM checks skip); **remaining: 3f keyboard input + real Z80C30 SCC + Z8036 CIO semantics → monitor menu**, then the Coherent boot path) |
 | 4 | 6545-1 console renders H-19-style output | Server console interactive |
 | 5 | Coherent boots to shell | **Project success gate** |
 | 6 | 8563 lo-res graphics + hi-res 1024x800 Tier 1 model | Workstation config |

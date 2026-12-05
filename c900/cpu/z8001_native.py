@@ -284,7 +284,6 @@ class Z8001Native:
     def addr_to_reg(self, reg, addr):
         """Store a linear address into a register pair (LDA etc.)."""
         if self.seg_mode():
-            self.set_rw(reg & 0xE, (((addr & 0x7F0000) << 8) & 0xFF000000 >> 16) | 0)
             # seg in even word high byte, offset in odd word:
             self.set_rw(reg & 0xE, ((addr & 0x7F0000) << 8) >> 16)
             self.set_rw((reg & 0xE) | 1, addr & 0xFFFF)

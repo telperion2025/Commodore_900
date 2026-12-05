@@ -127,10 +127,8 @@ def test_reset_map():
 
 def _writes_change(m, addr):
     before = m[addr]
-    try:
-        m[addr] = before ^ 0xFF
-    finally:
-        return m[addr] != before
+    m[addr] = before ^ 0xFF
+    return m[addr] != before
 
 
 def test_synthetic_rom_boot():

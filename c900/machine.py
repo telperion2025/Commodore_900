@@ -1,6 +1,12 @@
 """Machine configuration presets."""
 
+import os
+
 from c900.board import FIRST_RAM_SEG
+
+# Repo root (parent of this package): asset paths are resolved
+# against it so make_machine works from any CWD.
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def make_machine(config="server", ram_kb=1024, boot_roms=None):
@@ -20,16 +26,15 @@ def make_machine(config="server", ram_kb=1024, boot_roms=None):
     from c900.cpu.z8001_native import Z8001Native
     from c900.bus import Bus
     from c900.board import Board
-    from c900.video.crtc6545 import Crtc6545
     from c900.serial import SccConsole
     from c900.storage.hdc import HardDiskController
     from c900.mmu.z8010 import Z8010
 
     cpu = Z8001Native()   # primary core; the MAME port needs z8000tbl.json, absent from the repo (differential reference only)
     bus = Bus(cpu)
-    crtc = Crtc6545()
     serial = SccConsole()
-    hdc = HardDiskController("assets/Coherent.0.7.3.Vol1.Hi.Res.bin")
+    hdc = HardDiskController(
+        os.path.join(_ROOT, "assets/Coherent.0.7.3.Vol1.Hi.Res.bin"))
     hdc._cpu = cpu
     board = Board(cpu, bus)   # installs the presence-aware physical memory
     # specific standard-I/O devices first (registration order = dispatch

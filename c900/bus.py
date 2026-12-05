@@ -1,4 +1,14 @@
-"""System bus: unified memory + IO dispatch."""
+"""System bus: unified memory + IO dispatch.
+
+Open-bus convention: an I/O cycle with no responder reads 0x00,
+while an unpopulated MEMORY cycle reads 0xFF (the presence-aware
+PhysicalMemory's floating-data-line model, c900/board.py). The
+asymmetry is deliberate [C]: I/O blocks on the C900 sit behind the
+MMU SIO window and undriven bus transceivers were observed to read
+zero on the SIO path in Michal Pleban's emulator (io_read returns
+0), whereas the memory bus pulls up. Revisit if a device model in
+3f needs floating I/O instead [TBD].
+"""
 
 
 class Bus:

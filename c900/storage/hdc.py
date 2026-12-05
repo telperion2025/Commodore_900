@@ -7,7 +7,13 @@ class HardDiskController:
     def __init__(self, image_path=None):
         self.regs = [0] * 16
         self.image = None
-        self.geometry = (612, 4, 17, 512)  # cyl, heads, sectors, bytes
+        # cyl, heads, sectors, bytes. NOTE: docs/02 §2 records the
+        # datamuseum MFM capture as 616 cylinders; this placeholder
+        # used 612. Discrepancy flagged [TBD 3f]: pin the geometry
+        # from the MFM capture / Kevin Dedon's drivers before the
+        # disk-boot milestone, since a wrong cylinder count truncates
+        # or over-reads the image.
+        self.geometry = (612, 4, 17, 512)
         self.cb_addr = 0x00080000  # default command block address (WDCMDBLKPADDR)
         self._cpu = None
         if image_path and os.path.exists(image_path):

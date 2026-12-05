@@ -106,6 +106,12 @@ in a segment window beyond the main RAM segments [C].
 
 ## 4. Z8010 MMU board wiring (milestone 3b input — RESOLVED)
 
+> **Correction (3e, superseded by §11 below):** the "two instances"
+> wiring decision recorded in this section was wrong. There is ONE
+> Z8010, selected by BOTH port-lows 0xFC and 0xF8 (Michal Pleban's
+> emulator src/bus.c; docs/06 §10). The text below is kept as the
+> historical 3a/3b reconstruction.
+
 **The C900 selects its Z8010 MMU via Special I/O (SIN/SOUT) port
 addresses whose low byte is 0xFC (primary MMU) or 0xF8 (second MMU);
 the high byte of the 16-bit SIO port is the Z8010 command.** [S: PHK's
@@ -200,7 +206,11 @@ Segmented vectors EPU/NVI/VI at 0x0008–0x0030 (VEC0–VEC5) [S — PHK
 
 1. `board.py`: ROM 0x0–0x6800, RAM 0x7816–0x10000 in segment 0, RAM
    segments 8+ per RAM size, MMU-mapped video windows 0x3A/0x3E.
-2. Two Z8010 instances at SIO port-low 0xFC and 0xF8.
+   *(Corrected in 3e: the ROM window is the full 0x0–0x7FFF — code
+   to 0x67FF, ROM data area 0x6800–0x7815 included in the window;
+   see c900/loader.py.)*
+2. Two Z8010 instances at SIO port-low 0xFC and 0xF8. *(Superseded
+   by §11: ONE Z8010 selected by both port-lows.)*
 3. VDC 8563 at 0x0410/0x0412/0x0418; SCC serial at 0x0101/0x0111;
    keyboard path at 0x0011/0x001F; diagnostic port 0x001D.
 4. Video autodetect: probe 0x3E (hi-res), then 0x37 (lo-res), else

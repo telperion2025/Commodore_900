@@ -1,0 +1,25 @@
+name: tests
+
+on: [push, pull_request]
+
+jobs:
+  suites:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Byte-compile every source file
+        run: python3 -m compileall -q c900 tests tools
+      - name: Run all suites
+        run: |
+          python3 tests/run_all.py 2>&1 | tee runlog.txt
+          echo "---- suite summary ----"
+          grep -E "suite .* pass:|Z8001 test summary" runlog.txt
+          # The three real-ROM checks skip when the uncommitted boot
+          # EPROMs are absent (docs/07 §1): a fresh clone must show
+          # exactly 3 skips, never more.
+          total=$(grep -c "SKIP:" runlog.txt || true)
+          echo "skips: $total (expected 3 on a fresh clone)"
+          [ "$total" -le 3 ] || { echo "unexpected skips"; exit 1; }

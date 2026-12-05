@@ -71,10 +71,19 @@ Also implemented (3b/3e/3f additions, credited per docs/08):
   SECOND word, opcode word as third stack word); EPU-enabled is a
   no-op on the C900 (no EPU attached) (3f, [S: MAME CHECK_EXT_INSTR])
 
-**Instruction coverage is now 100%**: every opcode the table dispatches
-has an implementation; there is no DEFERRED set any more. Reserved
-opcodes are table gaps and raise the reserved-instruction trap
-(TRAP vector), matching MAME.
+**Instruction coverage is now 100%**: every base mnemonic the table
+dispatches has an implementation. The conformance test's DEFERRED
+allowlist was emptied in the 2026-12-06 review pass, so the coverage
+check now FAILS if any dispatched family regresses to unimplemented —
+previously a stale allowlist could have hidden such a regression.
+Repeat forms (ini/inir, otir/oti, ...) and byte variants share their
+family's base mnemonic in opmap.json, so they are covered by the base
+check. Reserved opcodes are table gaps and raise the reserved-instruction
+trap (TRAP vector), matching MAME. Note that "100% coverage" means
+dispatch coverage: every dispatched opcode executes. Semantic depth
+per family still ranges from a single hand-computed vector to
+exhaustive flag checks; the per-family counts in the suite are the
+honest measure.
 
 Trap-vector pin (3f, [S: MAME Z36_0000_0000 sets Z8000_TRAP]): BPT
 (opcode 0x3600 exactly) is delivered via the TRAP PSA entry, not the

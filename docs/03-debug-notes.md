@@ -1,5 +1,12 @@
 # 03 — Debug Notes: Boot ROM Investigation
 
+> **Historical log (milestone 2-era).** This file preserves the
+> original MAME-port-era boot investigation as it happened. Its
+> "Current Status" below was true then and is NOT current: the
+> native core now boots the real ROM to `Memory test: 1024K OK`
+> and the CIO1 register-test line (milestone 3e; README Status).
+> Read it as a record of the debugging path, not as status.
+
 ## Current Status
 
 The Z8001 CPU core is fully implemented (411 instruction handlers, ported from MAME's BSD-3-Clause Z8000 core). The boot ROM (`boot-H/L_V_1.0.bin`, interleaved to 32KB) loads and executes but does not reach "K OK" (the diagnostic output that marks Tier 1 success). The boot ROM is stuck in initialization routines.

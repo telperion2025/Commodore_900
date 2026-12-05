@@ -66,6 +66,17 @@ Categories covered, each with hand-computed boundary inputs:
 
 ## Differential harness (`tools/difftest.py`)
 
+**Known gap (2026-12-06 review): the harness cannot currently run.**
+The MAME port requires `c900/cpu/z8000tbl.json`, a generated file
+that was never committed, and the generator script is not in the repo
+either. Until both are committed, the differential results in this
+document are historical (they were produced on the author's machine)
+and are NOT independently reproducible from a fresh clone. Similarly,
+`c900/cpu/opmap.json` is a committed generated table whose generator
+is not in the repo; its provenance is documented (MAME decode table)
+but its derivation is not re-runnable. Committing both generators is
+an open review item.
+
 Runs the same program on `Z8001Native` and the MAME `Z8001` port and
 compares, after **every single step**: all 16 word registers, FCW, PC,
 pc_b15, halt, and a hash of the touched memory window. Any divergence is

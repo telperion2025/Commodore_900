@@ -7,6 +7,10 @@ class Crtc6545:
         self.cursor_pos = 0
         self.start_addr = 0
         self.char_count = 0
+        # Character output is captured here (like SccConsole.text)
+        # so tests can assert on it; the terminal echo below is a
+        # convenience for interactive runs only.
+        self.buffer = []
 
     def read(self, mode, addr):
         if addr in (0x00FC, 0x01FC):
@@ -38,9 +42,11 @@ class Crtc6545:
                     self.cursor_pos = (self.cursor_pos & 0xFF00) | v
             # Character output: treat data writes as characters
             if 0x20 <= v < 0x7F:
+                self.buffer.append(chr(v))
                 print(chr(v), end="", flush=True)
                 self.char_count += 1
             elif v in (0x0A, 0x0D):
+                self.buffer.append("\n")
                 print()
             return
         # Other ports: accept silently
