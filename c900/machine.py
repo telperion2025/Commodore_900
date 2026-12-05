@@ -15,7 +15,12 @@ def make_machine(config="server", ram_kb=1024, boot_roms=None):
 
     config "server": the bare C900 (no video card) — the boot ROM's
     video probes find no responder and diagnostics use the serial
-    console [S docs/07 §2].
+    console for their boot messages [S docs/07 §2]; the interactive
+    monitor menu, however, is drawn on the video console via the
+    ROM's putchar (docs/07 §11), so on this config the menu text is
+    not observable [C 3f]. Keyboard input is live: the returned
+    board exposes ``board.keyboard`` (the CIO1 device, ``press``/
+    ``type``) and ``board.scc_console`` (the SCC transcript).
 
     ram_kb defaults to 1024: real machines have 1 MB [S: Michal
     Pleban's emulator src/bus.c RAM1M], and the boot ROM's chktop
@@ -29,6 +34,7 @@ def make_machine(config="server", ram_kb=1024, boot_roms=None):
     from c900.serial import SccConsole
     from c900.storage.hdc import HardDiskController
     from c900.mmu.z8010 import Z8010
+    from c900.cio import (Z8036CIO, CIO1_LO, CIO1_HI, CIO2_RANGES)
 
     cpu = Z8001Native()   # primary core; the MAME port is a differential reference only (z8000tbl.json now committed)
     bus = Bus(cpu)
@@ -45,7 +51,18 @@ def make_machine(config="server", ram_kb=1024, boot_roms=None):
     #   0x0500-0x05FF  PDMAC disk doorbell
     board.attach(0x0100, 0x017F, serial)
     board.attach(0x0500, 0x05FF, hdc)
-    # floppy ports are not yet source-pinned [TBD 3f]: not attached
+    # Z8036 CIOs (milestone 3f): CIO1 (U78) keyboard channel and
+    # CIO2 (U66) plain zero-read register file, attached around the
+    # MMU SIO port-lows [S: Michal Pleban's emulator src/emul.asm
+    # router, src/cio.asm; docs/07 §5]
+    cio_u78 = Z8036CIO(name='CIO_U78', keyboard=True)
+    cio_u66 = Z8036CIO(name='CIO_U66', keyboard=False)
+    board.attach(CIO1_LO, CIO1_HI, cio_u78)
+    for lo, hi in CIO2_RANGES:
+        board.attach(lo, hi, cio_u66)
+    board.keyboard = cio_u78         # harness key injection point
+    board.scc_console = serial
+    # floppy ports are not yet source-pinned [TBD disk milestone]: not attached
     # ONE Z8010 MMU selected by BOTH Special I/O port-lows 0xFC and
     # 0xF8 [S: Michal Pleban's emulator src/bus.c — docs/06 §10]
     mmu = Z8010()

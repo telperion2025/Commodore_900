@@ -80,7 +80,7 @@ Key decisions:
 | 0 | Asset collection: ROMs, Coherent disks, kernel source inventory, memory map reconstruction | Asset register entry |
 | 1 | Z8001 core passes instruction test suite | Tier 1 CPU |
 | 2 | Z8010 MMU + system/normal mode translation correct | Protected modes work |
-| 3 | ROMs boot to diagnostic output | Tier 1 machine (3a memory map + 3b MMU wiring + 3c board skeleton + 3d trap-ack + **3e first output, DONE 2026-12-05** — the real boot ROM prints its banner, `Memory test: 1024K OK` and the CIO1 register-test line on the SCC console and halts in the getchar keyboard-wait; root causes fixed: LDM store form, mbit family, block-family semantics re-pinned to Michal Pleban's emulator, presence-aware memory with open-bus 0xFF, single Z8010 at port-lows 0xFC/0xF8 → docs/06 §9-10, docs/07 §11; **3f-prep DONE 2026-12-05, commit 22254be: 100% instruction coverage** — ZB8 translate family, EPU extended-instruction escapes (architectural EPU trap, pushed PC = second word), BPT vector pinned to the TRAP PSA entry [S: MAME Z36_0000_0000]; suites 445 checks all green, 8 suites (conformance 129, edge 106, mmu 75, mmu-wiring 27, block-io 19, board 26, trap-ack 60, cli 3 — the cli suite added in the 2026-12-06 review pass; on a fresh clone without the uncommitted EPROMs, 442 pass and 3 real-ROM checks skip); **2026-12-06 review debt closed**: differential oracle reproducible from a fresh clone (vendored `z8000tbl.hxx` + `tools/gen_tables.py`, `--check` and `--fuzz 500 --known-ok` in CI), multibus privilege bug found by the restored oracle and fixed with regression test — suites now 451 checks (edge 112); **remaining: 3f keyboard input + real Z80C30 SCC + Z8036 CIO semantics → monitor menu**, then the Coherent boot path) |
+| 3 | ROMs boot to diagnostic output | Tier 1 machine (3a memory map + 3b MMU wiring + 3c board skeleton + 3d trap-ack + **3e first output, DONE 2026-12-05** — the real boot ROM prints its banner, `Memory test: 1024K OK` and the CIO1 register-test line on the SCC console and halts in the getchar keyboard-wait; root causes fixed: LDM store form, mbit family, block-family semantics re-pinned to Michal Pleban's emulator, presence-aware memory with open-bus 0xFF, single Z8010 at port-lows 0xFC/0xF8 → docs/06 §9-10, docs/07 §11; **3f-prep DONE 2026-12-05, commit 22254be: 100% instruction coverage** — ZB8 translate family, EPU extended-instruction escapes (architectural EPU trap, pushed PC = second word), BPT vector pinned to the TRAP PSA entry [S: MAME Z36_0000_0000]; suites 445 checks all green, 8 suites (conformance 129, edge 106, mmu 75, mmu-wiring 27, block-io 19, board 26, trap-ack 60, cli 3 — the cli suite added in the 2026-12-06 review pass; on a fresh clone without the uncommitted EPROMs, 442 pass and 3 real-ROM checks skip); **2026-12-06 review debt closed**: differential oracle reproducible from a fresh clone (vendored `z8000tbl.hxx` + `tools/gen_tables.py`, `--check` and `--fuzz 500 --known-ok` in CI), multibus privilege bug found by the restored oracle and fixed with regression test — suites then 451 checks (edge 112); **3f-1/2/3 DONE 2026-12-06**: Z8036 CIO Tier 1 (zero-read contract, keyboard channel, getchar round-trip), Z80C30 SCC Tier 2 (direct register decode, RR0 0x04, WR2/RR2 vector readback), new cio suite — 489 checks, 9 suites (conformance 129, edge 112, mmu 75, mmu-wiring 27, block-io 19, board 26, cio 38, trap-ack 60, cli 3; on a fresh clone 3 real-ROM checks skip); **remaining: 3f-4 monitor menu visibility (video-gated, needs milestone 4)**, then the Coherent boot path) |
 | 4 | 6545-1 console renders H-19-style output | Server console interactive |
 | 5 | Coherent boots to shell | **Project success gate** |
 | 6 | 8563 lo-res graphics + hi-res 1024x800 Tier 1 model | Workstation config |
@@ -93,19 +93,43 @@ Sub-milestone cuts for milestones 3-8. Each bite is a self-contained
 unit: open the sandbox, do the thing, run the gates, push, go home.
 Updated 2026-12-05 after the 3f-prep coverage pass.
 
-**Milestone 3f — the interactive serial machine (next up)**
+**Milestone 3f — the interactive serial machine (2026-12-06)**
 
-- 3f-1. Keyboard input: SCC Rx-ready so the ROM's getchar returns.
-  *Gate: a typed character is echoed by the ROM.*
-- 3f-2. Real Z80C30 SCC model: register-level controller (data +
-  reg-select ports, status bits, WR/RR set), serial-only diagnostics
-  per Pleban's emulator. *Gate: register-level tests; boot ROM's
-  serial probes behave as on the real machine.*
-- 3f-3. Real Z8036 CIO model (U78/U66): register interface that
-  answers the ROM's "CIO1 (U78) register test". *Gate: the ROM passes
-  its CIO test live.*
-- 3f-4. Monitor menu reachable and interactive. *Gate: a monitor
-  command round-trips.*
+- 3f-1. Keyboard input — **DONE**: getchar (ROM 0x104a, wait loop
+  0x1074-0x107e → inner poll 0x3f1e) drives CIO1 (U78): poll port
+  0x0011 (register 8) for bit 1 = key ready, read the 7-bit key from
+  port 0x001B (register 0xD), check port 0x001F (register 0xF) bit 2
+  clear = accept [C: getchar trace; keyboard strobe write 0x20 to
+  0x0011 at 0x3f3c observed]. `c900/cio.py` implements the keyboard
+  channel; `board.keyboard.press()` injects keys and the ROM consumes
+  them (both getchar call sites 0x04be/0x04c8 verified in the inject
+  gate, tests/test_cio_keyboard.py).
+- 3f-2. Real Z80C30 SCC model — **DONE (Tier 2)**: direct register
+  decode (register n at port 0x0101+2n, channel B at n=0x10-0x1F),
+  RR0 = 0x04 Tx-empty, WR2/RR2 interrupt-vector readback, channel A
+  data capture [S: Michal Pleban's emulator src/emul/scc.asm; C: the
+  ROM's SCC init writes match the decode]. Interrupt-driven receive
+  and channel-B RS-232 remain [TBD 3g].
+- 3f-3. Real Z8036 CIO model (U78/U66) — **DONE (Tier 1)**: the
+  zero-read contract — every CIO read returns 0x00 outside the
+  keyboard channel, writes logged but not read back — is what the
+  ROM's "CIO1 (U78) register test" expects; a write/read-back
+  register file breaks the boot [C: observed empirically]. CIO2
+  (U66) attaches around the MMU SIO port-lows 0xF8/0xFC so it does
+  not shadow MMU cycles [S: emul.asm router; docs/06 §10]. *Gate met:
+  the ROM passes its CIO test live.*
+- 3f-4. Monitor menu reachable — **PARTIAL, video-gated**: the ROM
+  consumes the two keystrokes and proceeds down its interactive
+  path, but the menu itself is drawn on the **video console**:
+  putchar (0x0fc2) dispatches on the console-mode byte at 1:0x17ff
+  (set to 2 during boot init at ~0x3c46) to HiResPutChar (0x20cc →
+  glyph stamping into MMU-mapped video RAM) [C: putchar dispatch
+  trace; PHK's disassembly labels 0x20cc/0x420c]. Boot/diagnostic
+  messages go to the SCC serial console (puts at 0x0900 → serial
+  0x0db4), so a headless machine shows the banner but no menu.
+  *Gate (a monitor command round-trips) needs the milestone-4 video
+  model to make the menu visible; the input side of the round-trip
+  is done.*
 
 **Milestone 4 — 6545-1 console**
 
@@ -164,5 +188,5 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
 - github.com/bsdphk/PyReveng3 (FDC RE)
 - bitsavers Z8000 CPU Technical Manual (Mar81)
 
-*Spec v1.5, 2026-12-05 — v1.4 at 3e. v1.5 (3f-prep): 100% instruction coverage in the native core — translate family (ZB8), EPU extended-instruction escapes with the architectural EPU trap (pushed PC = second word), and the BPT vector pinned to the TRAP PSA entry [S: MAME Z36_0000_0000].* Milestone table and roadmap detail updated to record the 3f-prep pass and the bite-level cuts for 3f-8.
+*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console).*
 

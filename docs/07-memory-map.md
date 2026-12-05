@@ -158,8 +158,9 @@ All from the boot ROM disassembly, [C] = observed in ROM code:
 |---|---|---|---|
 | 0x0101 | R | serial status (bit 1 = TX ready) | `INB RL0,0x0101; BITB RL0,#2` poll loops 0x0da8, 0x0f16+ [C] |
 | 0x0111 | W | serial data | `OUTB 0x0111,RLx` [C] |
-| 0x0011 | R/W | keyboard data path (polled in getchar loop) | 0x3f2c/0x3f38 [C]; keyboard EPROM is separate MCU [S datamuseum] |
-| 0x001F | R/W | keyboard/status side channel | 0x3f12/0x3f18/0x3f44 [C] |
+| 0x0011 | R/W | CIO1 (U78) register 8: keyboard status, bit 1 = key ready; getchar strobes it (write 0x20) before reading the key | getchar poll 0x3f2c, strobe 0x3f3c [C]; keyboard EPROM is separate MCU [S datamuseum] |
+| 0x001B | R | CIO1 register 0xD: key data, 7-bit code; reading it consumes the key | 0x3f40 [C] |
+| 0x001F | R/W | CIO1 register 0xF: auxiliary status, bit 2 clear = accept key | 0x3f44/0x3f48/0x3f58 [C] |
 | 0x001D | W | diagnostic hex display / front panel | ram_error writes failing addr nibbles [C] |
 | 0x0051, 0x0057 | W | boot-time init strobes | 0x0c26–0x0c2e [C], role [TBD] |
 | 0x0205 | W | floppy controller command strobe | 0x3f0c [C] |
@@ -168,12 +169,16 @@ All from the boot ROM disassembly, [C] = observed in ROM code:
 | 0x0418 | W | VDC 8563 update/strobe (0=setup, 0x28=post-char) | 0x422e/0x4272 [C] |
 | 0x0404 | W | hi-res video register | 0x2120 [C], role [TBD] |
 
-SCC console port block (3e): the ROM's putchar backend writes SCC
-registers via a walking OUTIB loop over ports 0x0101+2n
-(command/status at 0x0101, data at 0x0111) [C, disassembly
-0x0bc8-0x0bf2]; the Tier 1 model (c900/serial.py::SccConsole) is a
-register-file scratch console, not Z80C30 semantics
-[TBD 3f: real Z80C30 SCC model].
+SCC console port block (3e/3f): the hardware decodes the Z80C30
+SCC's registers directly onto the odd ports — register n at
+0x0101+2n, channel A status at 0x0101, interrupt vector WR2/RR2 at
+0x0105, channel A data WR8/RR8 at 0x0111, channel B at n=0x10-0x1F
+(ports 0x0121-0x013F) [S: Michal Pleban's emulator src/emul/scc.asm
+register table; C: the boot ROM's SCC init writes exactly match the
+decode]. The Tier 2 model (c900/serial.py::SccConsole) returns
+RR0 = 0x04 (Tx buffer empty), reads the WR2 vector back at 0x0105,
+captures channel A data at 0x0111; interrupt-driven receive and
+the channel-B RS-232 path remain [TBD 3g].
 
 Chip designators from the ROM's own register-test strings [S]:
 **CIO1 (U78)**, **CIO2 (U66)** — Z8036 CIOs; **SCC (U74)** — Z8030;
@@ -273,6 +278,11 @@ milestone-3 gate. The march (0x5555/0xAAAA + LDIR copies over the
 1 MB) completes in ~6.3M native-core steps; the printed size follows
 `ram_kb` (1024 KB default).
 
+Since 3f the getchar wait is live input: `board.keyboard.press()`
+injects keys through the CIO1 keyboard channel and the ROM consumes
+them (getchar returns; the diagnostics proceeds down its
+interactive path).
+
 Root causes found and fixed on the way (all in the native core,
 credited per house conventions):
 
@@ -297,14 +307,26 @@ credited per house conventions):
 
 Conformance: `tests/test_z8001_conformance.py` (incl. the LDM frame
 round-trip regression), `tests/test_z8001_block_io.py` (19),
-`tests/test_board_reset.py` (26), `tests/test_trap_ack.py` (47) —
+`tests/test_board_reset.py` (26), `tests/test_trap_ack.py` (47),
+`tests/test_cio_keyboard.py` (38, 3f: CIO zero-read contract,
+keyboard channel, SCC Tier 2, real-ROM inject gate) —
 run_all ALL GREEN.
 
-Deferred to 3f: real Z80C30 SCC semantics (Rx-ready so getchar
-returns), keyboard input, CIO (U78/U66) device models, the monitor
-menu, disk boot.
+Landed in 3f (2026-12-06): Z8036 CIO Tier 1 (U78 keyboard channel
+with the getchar protocol above, U66 zero-read file attached around
+the MMU SIO port-lows), Z80C30 SCC Tier 2 (§5), getchar round-trip
+against the real EPROMs (two injected CRs consumed at the ROM's
+0x04be/0x04c8 call sites).
 
-*Compiled 2026-12-05; updated milestones 3c, 3d, 3e. Sources: bsdphk/PyReveng3
+Deferred beyond 3f: monitor-menu **visibility** — the ROM draws its
+interactive menu on the video console (putchar 0x0fc2 dispatches on
+the console-mode byte at 1:0x17ff, set during boot, to HiResPutChar
+0x20cc writing MMU-mapped video RAM; boot messages go to the SCC
+serial console via puts 0x0900 → 0x0db4) [C: dispatch trace], so
+making the menu observable needs the milestone-4 video model;
+interrupt-driven SCC receive, channel-B RS-232, disk boot.
+
+*Compiled 2026-12-05; updated milestones 3c, 3d, 3e, 3f. Sources: bsdphk/PyReveng3
 examples/CBM900 (PHK RE, BSD-2-Clause); MichalPleban/commodore-900-emulator
 (MIT, behavioural reference); datamuseum.dk wiki Commodore/
 CBM900 (DDHF); boot ROM disassembly run locally. Confidence marks per
