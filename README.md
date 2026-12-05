@@ -13,7 +13,7 @@ The C900 is a **recorded exception** to two campaign rules (see campaign `docs/0
 
 ## Status
 
-🚧 Tier 1 — milestone 1 complete: the **from-scratch Z8001 native core** (`c900/cpu/z8001_native.py`, Python stdlib only) passes its conformance suite (101/101 checks, see [docs/04-conformance-suite.md](docs/04-conformance-suite.md)). The earlier MAME BSD-3 port (`c900/cpu/z8001.py` + `_ops.py`) is retained as a differential reference but is no longer the primary core. The boot ROM runs on the ported core but does not reach "K OK" yet (see [docs/03-debug-notes.md](docs/03-debug-notes.md)).
+🚧 Tier 1 — **milestones 1-3a..3e complete (2026-12-05)**: the from-scratch Z8001 native core (`c900/cpu/z8001_native.py`, Python stdlib only) has **100% instruction coverage** and passes 442 checks across 7 suites (see [docs/04-conformance-suite.md](docs/04-conformance-suite.md)). The **real boot ROM boots on the reconstructed board**: it prints its banner, `Memory test: 1024K OK` and the CIO1 register-test line on the SCC console, and halts in the getchar keyboard-wait. The earlier MAME BSD-3 port (`c900/cpu/z8001.py` + `_ops.py`) is retained as a differential reference only. **Next: milestone 3f** — keyboard input (SCC Rx-ready), real Z80C30 SCC + Z8036 CIO models, monitor menu, then Coherent boot (see [docs/02-emulation-spec.md](docs/02-emulation-spec.md) §4).
 
 - [x] Research dossier ([docs/01-research-dossier.md](docs/01-research-dossier.md))
 - [x] Emulation specification ([docs/02-emulation-spec.md](docs/02-emulation-spec.md))

@@ -80,12 +80,66 @@ Key decisions:
 | 0 | Asset collection: ROMs, Coherent disks, kernel source inventory, memory map reconstruction | Asset register entry |
 | 1 | Z8001 core passes instruction test suite | Tier 1 CPU |
 | 2 | Z8010 MMU + system/normal mode translation correct | Protected modes work |
-| 3 | ROMs boot to diagnostic output | Tier 1 machine (3a memory map + 3b MMU wiring + 3c board skeleton + 3d trap-ack + **3e first output, DONE 2026-12-05** — the real boot ROM prints its banner, `Memory test: 1024K OK` and the CIO1 register-test line on the SCC console and halts in the getchar keyboard-wait; root causes fixed: LDM store form, mbit family, block-family semantics re-pinned to Michal Pleban's emulator, presence-aware memory with open-bus 0xFF, single Z8010 at port-lows 0xFC/0xF8 → docs/06 §9-10, docs/07 §11; remaining: 3f keyboard input + real SCC/CIO semantics) |
+| 3 | ROMs boot to diagnostic output | Tier 1 machine (3a memory map + 3b MMU wiring + 3c board skeleton + 3d trap-ack + **3e first output, DONE 2026-12-05** — the real boot ROM prints its banner, `Memory test: 1024K OK` and the CIO1 register-test line on the SCC console and halts in the getchar keyboard-wait; root causes fixed: LDM store form, mbit family, block-family semantics re-pinned to Michal Pleban's emulator, presence-aware memory with open-bus 0xFF, single Z8010 at port-lows 0xFC/0xF8 → docs/06 §9-10, docs/07 §11; **3f-prep DONE 2026-12-05, commit 22254be: 100% instruction coverage** — ZB8 translate family, EPU extended-instruction escapes (architectural EPU trap, pushed PC = second word), BPT vector pinned to the TRAP PSA entry [S: MAME Z36_0000_0000]; suites 442 checks all green (conformance 129, edge 106, mmu 75, mmu-wiring 27, block-io 19, board 26, trap-ack 60); **remaining: 3f keyboard input + real Z80C30 SCC + Z8036 CIO semantics → monitor menu**, then the Coherent boot path) |
 | 4 | 6545-1 console renders H-19-style output | Server console interactive |
 | 5 | Coherent boots to shell | **Project success gate** |
 | 6 | 8563 lo-res graphics + hi-res 1024x800 Tier 1 model | Workstation config |
 | 7 | Server config: serial terminals + HDD image (WD1003 polling model) | Full machine |
 | 8 | Tier 2 timing upgrade if software demands it | Performance/timing gate |
+
+### Roadmap detail (session-sized bites)
+
+Sub-milestone cuts for milestones 3-8. Each bite is a self-contained
+unit: open the sandbox, do the thing, run the gates, push, go home.
+Updated 2026-12-05 after the 3f-prep coverage pass.
+
+**Milestone 3f — the interactive serial machine (next up)**
+
+- 3f-1. Keyboard input: SCC Rx-ready so the ROM's getchar returns.
+  *Gate: a typed character is echoed by the ROM.*
+- 3f-2. Real Z80C30 SCC model: register-level controller (data +
+  reg-select ports, status bits, WR/RR set), serial-only diagnostics
+  per Pleban's emulator. *Gate: register-level tests; boot ROM's
+  serial probes behave as on the real machine.*
+- 3f-3. Real Z8036 CIO model (U78/U66): register interface that
+  answers the ROM's "CIO1 (U78) register test". *Gate: the ROM passes
+  its CIO test live.*
+- 3f-4. Monitor menu reachable and interactive. *Gate: a monitor
+  command round-trips.*
+
+**Milestone 4 — 6545-1 console**
+
+- 4a. CRTC register model (all 18 registers + address counters).
+  *Gate: register-level tests.*
+- 4b. Screen refresh from video RAM to framebuffer. *Gate: static
+  text renders.*
+- 4c. H-19 terminal behaviours from the recovered kernel driver
+  (cursor, scroll, attributes). *Gate: interactive console echoes
+  keystrokes.*
+
+**Milestone 5 — Coherent to shell (the success gate)**
+
+- 5a. Storage controller model: floppy (PyReveng3 reference) and/or
+  WD1003 HDD polling model + image container (geometry pinned:
+  17 sectors x 4 heads x 616 cylinders). *Gate: boot blocks read.*
+- 5b. Kernel boot sequence to init. *Gate: kernel messages on
+  console.*
+- 5c. `login:` prompt, shell session. *Gate: project success.*
+
+**Milestone 6 — graphics**
+
+- 6a. 8563 VDC lo-res.
+- 6b. Hi-res 1024x800 Tier 1 software model + blitter approximation.
+
+**Milestone 7 — full server config**
+
+- 7a. Serial terminal mux.
+- 7b. WD1003 HDD polling model + image container (if not already
+  delivered at 5a).
+
+**Milestone 8 — Tier 2 timing**
+
+- Only if Coherent demands it; likely last.
 
 ## 5. Open questions
 
@@ -110,5 +164,5 @@ Key decisions:
 - github.com/bsdphk/PyReveng3 (FDC RE)
 - bitsavers Z8000 CPU Technical Manual (Mar81)
 
-*Spec v1.5, 2026-12-05 — v1.4 at 3e. v1.5 (3f-prep): 100% instruction coverage in the native core — translate family (ZB8), EPU extended-instruction escapes with the architectural EPU trap (pushed PC = second word), and the BPT vector pinned to the TRAP PSA entry [S: MAME Z36_0000_0000].*
+*Spec v1.5, 2026-12-05 — v1.4 at 3e. v1.5 (3f-prep): 100% instruction coverage in the native core — translate family (ZB8), EPU extended-instruction escapes with the architectural EPU trap (pushed PC = second word), and the BPT vector pinned to the TRAP PSA entry [S: MAME Z36_0000_0000].* Milestone table and roadmap detail updated to record the 3f-prep pass and the bite-level cuts for 3f-8.
 
