@@ -661,12 +661,17 @@ def test_block_ldi():
     c.set_rw(3, 1)                       # count
     c.wr_w(0x030100, 0x7777)
     op = asm('ZBB_ssN0_0001_0000_rrrr_ddN0_x000', s=10)
-    w2 = (8 << 12) | (3 << 8) | (12 << 4)   # cc=8, cnt=3, dst=12
+    # [S: Michal Pleban's emulator + PHK's encoding table] word2:
+    # cnt = bits 8-11, dst = bits 4-7, cc nibble = bits 0-3 with bit 3
+    # the repeat marker (8 = single-shot LDI)
+    w2 = (3 << 8) | (12 << 4) | 8           # cnt=3, dst=12, single
     step(c, [op, w2])
     check('ldi move', c.rd_w(0x030200) == 0x7777,
           hex(c.rd_w(0x030200)))
     check('ldi count', c.rw(3) == 0, hex(c.rw(3)))
-    check('ldi V|Z', (c.fcw & F_PV) and (c.fcw & F_Z), hex(c.fcw))
+    # LDI sets PV at count exhaustion and does NOT touch Z
+    # [S: Michal Pleban's emulator exec_block_transfer]
+    check('ldi V', c.fcw & F_PV, hex(c.fcw))
     check('ldi src advance', c.rw(11) == 0x0102, hex(c.rw(11)))
     check('ldi dst advance', c.rw(13) == 0x0202, hex(c.rw(13)))
 
@@ -680,7 +685,7 @@ def test_block_ldir():
     for i in range(3):
         c.wr_w(0x030100 + 2 * i, 0xA000 + i)
     op = asm('ZBB_ssN0_0001_0000_rrrr_ddN0_x000', s=10)
-    w2 = (0 << 12) | (3 << 8) | (12 << 4)   # cc=0 -> repeat
+    w2 = (3 << 8) | (12 << 4) | 0        # cc nibble 0 -> repeat
     load(c, [op, w2])
     c.pc = 0
     for _ in range(3):
@@ -700,7 +705,9 @@ def test_block_cp():
     c.wr_w(0x030102, 0x22)
     c.wr_w(0x030104, 0x33)
     op = asm('ZBB_ssN0_0100_0000_rrrr_dddd_cccc', s=10)
-    w2 = (6 << 12) | (3 << 8) | (4 << 4)   # cc=6 EQ, cnt=3, rd=4
+    # word2: cnt = bits 8-11, comparand reg = bits 4-7, cc nibble =
+    # bits 0-3 [S: Michal Pleban's emulator exec_block_compare]
+    w2 = (3 << 8) | (4 << 4) | 6           # cnt=3, rd=4, cc=6 EQ
     load(c, [op, w2])
     c.pc = 0
     for _ in range(3):
@@ -708,6 +715,56 @@ def test_block_cp():
     check('cpir stops at match', c.rw(3) == 0, hex(c.rw(3)))
     check('cpir Z', c.fcw & F_Z, hex(c.fcw))
     check('cpir V', c.fcw & F_PV, hex(c.fcw))
+
+
+# ============================================================ ldm frame
+
+def test_ldm_store_restore_frame():
+    """[S: Michal Pleban's emulator exec_ldm; found live in the 3e
+    boot trace] The ROM's whole register-frame discipline depends on
+    the STORE form writing r0-r15 to memory and the matching LOAD
+    form restoring them, with NO post-increment of the base pair:
+
+        sub r15,#0x20 ; ldm @r14,r0     (save, net SP = frame base)
+        ldm r0,@r14 ; add r15,#0x20 ; ret   (restore in place)
+    """
+    # --- store form: ldm @rd,rs,n  (word1 nib3 = 1001)
+    c = fresh()
+    c.change_fcw(F_SEG)                      # segmented mode
+    for i in range(16):                      # distinct pattern r0-r15
+        c.set_rw(i, 0x1100 + i)
+    seg_pair(c, 12, 0, 0x1000)               # base pair r12 -> 0x00:1000
+    op = asm('Z1C_ddN0_1001_0000_ssss_0000_nmin1', d=12, s=0)
+    w2 = 15                                  # word2: rs=0, n-1=15 (16 regs)
+    step(c, [op, w2])
+    saved = [c.rd_w(0x1000 + 2 * i) for i in range(16)]
+    # r12/r13 ARE the base pair, so their stored values are the pair
+    # itself (segment word 0, offset 0x1000) — the store copies the
+    # registers verbatim [S: exec_ldm]
+    want = [0x1100 + i for i in range(16)]
+    want[12], want[13] = 0, 0x1000
+    check('ldm store wrote r0-r15 to memory', saved == want, repr(saved))
+    check('ldm store left the base pair alone (no post-inc)',
+          c.rw(12) == (0 << 8) and c.rw(13) == 0x1000,
+          '%04x %04x' % (c.rw(12), c.rw(13)))
+    # --- load form restores them: ldm rd,@rs,n  (word1 nib3 = 0001)
+    for i in range(16):
+        c.set_rw(i, 0)                       # wipe the registers
+    seg_pair(c, 12, 0, 0x1000)               # re-prime the base pair
+    op = asm('Z1C_ssN0_0001_0000_dddd_0000_nmin1', s=12, d=0)
+    w2 = 15                                  # word2: rd=0, n-1=15 (16 regs)
+    load(c, [op, w2], 0x40)
+    c.pc = 0x40
+    c.step()
+    got = [c.rw(i) for i in range(16)]
+    # the restored r12/r13 are the frame's saved pair values; the
+    # re-primed base pair lives in r12/r13 too, so after the load
+    # they hold the stored frame image of the pair (0, 0x1000)
+    check('ldm load restored r0-r15 from memory', got == want, repr(got))
+    check('ldm load left the base pair alone (no post-inc)',
+          c.rw(12) == (0 << 8) and c.rw(13) == 0x1000,
+          '%04x %04x' % (c.rw(12), c.rw(13)))
+
 
 
 # ============================================================ control

@@ -257,7 +257,7 @@ class Z8010:
 
 # ---------------------------------------------------------------- commands
 
-_INC_CMDS = (0x0B, 0x0C, 0x0D, 0x0E, 0x0F)
+_INC_CMDS = (0x08, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F)
 
 
 def _advance(z, cmd):
@@ -274,15 +274,18 @@ def _advance(z, cmd):
     """
     if cmd == 0x0B:
         z.dsc = (z.dsc + 1) & 3       # byte walk only, no SAR inc [S]
-    elif cmd == 0x0C:
+    elif cmd in (0x08, 0x0C):
+        # base field: DSC walks high byte -> low byte on EVERY access
+        # (0x08 as well as 0x0C); only 0x0C increments SAR after the
+        # low byte [S: Michal Pleban's emulator src/mmu.c cmd 0x08/0x0C]
         if z.dsc & 1:
-            z.sar = (z.sar + 1) & 63
             z.dsc = 0
+            if cmd == 0x0C:
+                z.sar = (z.sar + 1) & 63
         else:
             z.dsc = 1
     elif cmd in (0x0D, 0x0E):
         z.sar = (z.sar + 1) & 63
-        z.dsc = 0
     else:                                    # 0x0F
         z.dsc = (z.dsc + 1) & 3
         if z.dsc == 0:
@@ -291,19 +294,20 @@ def _advance(z, cmd):
 
 def _desc_byte(z):
     """Whole-descriptor access: byte selected by DSC, in the datasheet
-    order base-hi, base-lo, limit, attribute [S]; DSC advances [C]."""
+    order base-hi, base-lo, limit, attribute [S].  DSC advance is
+    left to _advance() (cmd_read calls it after every auto-inc
+    read); advancing here too double-stepped the walk (found by the
+    read-back self-test)."""
     d = z.desc[z.sar]
     idx = z.dsc & 3
     if idx == 0:
-        val = (d[0] >> 8) & 0xFF
+        return (d[0] >> 8) & 0xFF
     elif idx == 1:
-        val = d[0] & 0xFF
+        return d[0] & 0xFF
     elif idx == 2:
-        val = d[1]
+        return d[1]
     else:
-        val = d[2]
-    z.dsc = (z.dsc + 1) & 3
-    return val
+        return d[2]
 
 
 def cmd_read(z, cmd):
@@ -329,20 +333,25 @@ def cmd_read(z, cmd):
         return z.i_seg
     if cmd == 0x07:
         return z.i_off_hi
-    if cmd in (0x08, 0x0C):
-        return (d[0] >> (8 if not z.dsc & 1 else 0)) & 0xFF
-    if cmd in (0x09, 0x0D):
-        return d[1]
-    if cmd in (0x0A, 0x0E):
-        return d[2]
-    if cmd in (0x0B, 0x0F):
-        return _desc_byte(z)
     if cmd in (0x11, 0x13, 0x14, 0x15, 0x16):
         raise Z8010CommandError('MMU command %02x is write-only' % cmd)
+    if cmd in (0x08, 0x0C):
+        val = (d[0] >> (8 if not z.dsc & 1 else 0)) & 0xFF
+    elif cmd in (0x09, 0x0D):
+        val = d[1]
+    elif cmd in (0x0A, 0x0E):
+        val = d[2]
+    elif cmd in (0x0B, 0x0F):
+        val = _desc_byte(z)
+    else:
+        raise Z8010CommandError('unknown MMU command %02x' % cmd)
     if cmd in _INC_CMDS:
-        # reads through auto-increment forms advance too [S]
+        # reads through auto-increment forms advance the DSC/SAR
+        # exactly like the writes, so a read-back self-test walks
+        # the fields in step [S: Michal Pleban's emulator src/mmu.c
+        # mmu_cmd_read]
         _advance(z, cmd)
-    raise Z8010CommandError('unknown MMU command %02x' % cmd)
+    return val
 
 
 def cmd_write(z, cmd, val):
@@ -354,7 +363,10 @@ def cmd_write(z, cmd, val):
     if cmd == 0x00:
         z.mode = val
     elif cmd == 0x01:
+        # select descriptor; loading SAR re-anchors the field pointer
+        # (DSC reset to 0) [S: Michal Pleban's emulator src/mmu.c cmd 0x01]
         z.sar = val & 63
+        z.dsc = 0
     elif cmd == 0x20:
         z.dsc = val & 3
     elif cmd in (0x08, 0x0C):

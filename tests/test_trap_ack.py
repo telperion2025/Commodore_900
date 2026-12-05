@@ -174,10 +174,18 @@ def test_syscall_trap_cycle():
 def segtrap_machine(mode_extra=0):
     """Board + one Z8010 with translation on; descriptors:
        seg 0 RW (code/PSA), seg 1 RW (system stack), seg 2 read-only,
-       seg 3 system-only. Returns (cpu, board, mmu)."""
+       seg 3 system-only. Returns (cpu, board, mmu).
+
+    3e note: Board installs the presence-aware PhysicalMemory, which
+    ignores writes to unpopulated segments (no RAM until reset).  The
+    synthetic machine here lives in segments 0-3, so the harness
+    widens the population window to cover the test fixtures [C test
+    override, not a machine-map claim]."""
     cpu = Z8001Native()
     bus = Bus(cpu)
     board = Board(cpu, bus)
+    board.mem.ram_seg_lo = 0            # harness: populate the
+    board.mem.ram_seg_hi = 0x0F         # synthetic fixture segments
     mmu = Z8010()
     board.attach_mmu(mmu, 0xFC, name='MMU_U2')
     mmu.mode = M_MSEN | M_TRNS | mode_extra
@@ -248,8 +256,10 @@ def test_segment_trap_ack():
 
 def test_system_only_violation_normal_mode():
     """Normal-mode read of a system-only segment: suppressed read
-    returns the pinned open-bus 0 [C, TBD 3e vs 0xFF], SYSV latched,
-    trap delivered."""
+    returns the pinned 0 [C: suppressed cycles never reach the bus
+    and read as 0 in the core — a distinct case from open-bus 0xFF,
+    which is the no-responder value of the PRESENCE model],
+    SYSV latched, trap delivered."""
     cpu, board, mmu = segtrap_machine()
     m = cpu.mem
     psa_entry(m, PSA_SEGTRAP, 0xC000, 0, 0x3000)
@@ -277,10 +287,14 @@ def test_translation_passthrough():
     bus = Bus(cpu)
     board = Board(cpu, bus)
     board.attach_mmu(Z8010(), 0xFC, name='MMU_U2')   # mode 0 = off
-    rom = bytearray(0x100)
+    rom = bytearray(0x8000)               # 3e: image must fill the
+                                           # whole 0x8000 ROM window
     psa_entry(rom, 0, 0xC000, 0, 0x20)     # RST entry: FCW@2, PC@4
     words_at(rom, 0x20, [0x2100, 0x1234])   # LD R0,#0x1234
-    board.reset(rom_image=bytes(rom))
+    board.reset(rom_image=bytes(rom))     # reset places the ROM and
+    # populates the real RAM segments; the harness adds the low
+    # synthetic segments (0-7) the pass-through code area needs [C]
+    board.mem.ram_seg_lo = 0
     board.run(2)
     check('reset FCW from PSA word 2', cpu.fcw == 0xC000, hex(cpu.fcw))
     check('pass-through boot code ran', cpu.rw(0) == 0x1234,
@@ -340,12 +354,20 @@ def test_real_rom_segment_trap():
     mmu = board.mmus[0][0]
     check('ROM enabled translation (MSEN seen)',
           bool(mmu.mode & 0x80), hex(mmu.mode))
-    check('ROM MMU test raised a segment trap (delivered via ack)',
-          len(board.segtrap_log) >= 1, repr(board.segtrap_log))
-    check('trap request re-armed after delivery',
-          mmu.segment_trap is False, repr(mmu.segment_trap))
-    check('VTR retains the ROM diagnostic violation', mmu.vtr != 0,
-          hex(mmu.vtr))
+    # 3e re-pin: with the single-Z8010 wiring and the corrected DSC
+    # byte protocol, the ROM programs its descriptors CORRECTLY and
+    # the boot raises NO segment violation on the way to the
+    # keyboard-wait getchar gate (verified live over the full ~6.3M
+    # step march: vtr stays 0, segtrap_log empty).  The 3d-era
+    # "ROM raised a trap within 400k" expectation was pinning the
+    # old two-MMU wiring bug (SLV at the first translated fetch).
+    # The ROM's deliberate trap diagnostic sits beyond the getchar
+    # keyboard-wait [TBD 3f: SCC Rx-ready / keyboard input].
+    check('no spurious violation on the way to the getchar gate',
+          mmu.vtr == 0 and not board.segtrap_log,
+          'vtr=%s log=%r' % (hex(mmu.vtr), board.segtrap_log))
+    check('trap request not pending', mmu.segment_trap is False,
+          repr(mmu.segment_trap))
 
 
 # =====================================================================

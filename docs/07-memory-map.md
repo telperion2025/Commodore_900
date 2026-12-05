@@ -63,6 +63,18 @@ Known segment-1 variables pinned by PHK's comments [S]:
 Segment-1 flag byte at 0x1:0x4–0x6 (TESTB in ResetHandler): video type
 result, boot flag, etc. — exact bit assignment [TBD until 3e traces it].
 
+**3e presence model (c900/board.py::PhysicalMemory, 2026-12-05)**:
+the physical map the emulator enforces is the boot ROM window
+0x000000-0x007FFF read-only (the full interleaved 32 KB EPROM pair:
+code 0x0000-0x67FF, data area to 0x7815), motherboard DRAM at
+physical segments 8..8+ram_kb/64-1 (1 MB on real machines
+[S: Michal Pleban's emulator src/bus.c RAM1M]), and open bus
+everywhere else: reads return **0xFF**, writes are ignored [S: no
+responder; this is what makes the ROM's 0x3E/0x37 video probes fail
+correctly and fall back to the serial console]. Suppressed MMU cycles
+are a distinct case: they never reach the bus and read as 0 in the
+core [C pinned, docs/06 §9].
+
 RAM sizing: `RAM_check` walks segments from 0x8:0x0000 upward
 (0x5555/0xAAAA pattern + LDIR copy) until memory fails; NSPSEG is then
 set to the top segment, so main RAM is addressed by segment number
@@ -150,6 +162,13 @@ All from the boot ROM disassembly, [C] = observed in ROM code:
 | 0x0418 | W | VDC 8563 update/strobe (0=setup, 0x28=post-char) | 0x422e/0x4272 [C] |
 | 0x0404 | W | hi-res video register | 0x2120 [C], role [TBD] |
 
+SCC console port block (3e): the ROM's putchar backend writes SCC
+registers via a walking OUTIB loop over ports 0x0101+2n
+(command/status at 0x0101, data at 0x0111) [C, disassembly
+0x0bc8-0x0bf2]; the Tier 1 model (c900/serial.py::SccConsole) is a
+register-file scratch console, not Z80C30 semantics
+[TBD 3f: real Z80C30 SCC model].
+
 Chip designators from the ROM's own register-test strings [S]:
 **CIO1 (U78)**, **CIO2 (U66)** — Z8036 CIOs; **SCC (U74)** — Z8030;
 **MMU (U2)**. The serial console (0x0101/0x0111) is the SCC channel
@@ -208,10 +227,10 @@ implementing the full 16-instruction block-I/O family (ini/inib/
 outi/outib, sin/sout variants, ind/indb/outd/outdb + repeats) in the
 native core, semantics per MAME BSD-3 (credited in source).
 
-Known open item (3e): with the current flat 8MB memory model the
-ROM's 0x3E probe answers and it falsely detects hi-res video;
-presence modelling for the 0x3A/0x3E/0x37 windows is deferred to
-milestone 3e, as is the open-bus value TBD from §2.
+Open item RESOLVED at 3e (2026-12-05): the presence-aware
+PhysicalMemory (§2) leaves the 0x3A/0x3E/0x37 windows without a
+responder, so the ROM's video probes correctly fail and diagnostics
+fall back to the serial console; the open-bus value is pinned 0xFF.
 
 ## 10. Milestone 3d — trap vectoring + segment trap acknowledge
 (DONE 2026-12-05)
@@ -227,11 +246,57 @@ in this ROM). Full details in docs/06 §9. Consequences for the map:
   code 0x000C), 0x02a4 (TRAP, 0x000D), 0x02aa (SYSCALL, 0x0007),
   0x02b0 (SEGTRAP — begins by resetting the SECOND MMU's VTR via
   SIO port 0x11F8, then code 0x000B), 0x02ba (NMI), 0x02c0 (NVI).
-- The second MMU (port-low 0xF8) is on the segment-trap path
-  [S — confirm in 3e; docs/06 §8].
+- The "second MMU" (port-low 0xF8) is the SAME single Z8010, also
+  selected by that port-low [S — resolved 3e, Michal Pleban's
+  emulator src/bus.c; docs/06 §8].
 
-*Compiled 2026-12-05; updated milestones 3c, 3d. Sources: bsdphk/PyReveng3
-examples/CBM900 (PHK RE, BSD-2-Clause); datamuseum.dk wiki Commodore/
+## 11. Milestone 3e — first diagnostic output (DONE 2026-12-05)
+
+The real boot ROM now prints on the SCC console:
+
+    Commodore C900 diagnostics V1.0 (6/14/85)
+    Memory test: 1024K OK
+    CIO1 (U78) register test:
+
+and halts polling keyboard input in getchar (PC 0x107a) — the
+milestone-3 gate. The march (0x5555/0xAAAA + LDIR copies over the
+1 MB) completes in ~6.3M native-core steps; the printed size follows
+`ram_kb` (1024 KB default).
+
+Root causes found and fixed on the way (all in the native core,
+credited per house conventions):
+
+1. **LDM store form unimplemented** (THE core bug): `ldm @rd,rs,n`
+   fell into the load branch and wiped r0-r15 at every register-frame
+   save. The ROM's entire frame discipline is
+   `sub r15,#0x20; ldm @r14,r0` / `ldm r0,@r14; add r15,#0x20; ret`
+   [S: Michal Pleban's emulator src/cpu.c exec_ldm — no
+   auto-increment forms; the nib2 low bit selects the even register].
+2. **mbit/mreq/mset/mres family added** (C900 MI pin tied: MBIT sets
+   S; MREQ granted path sets S+Z) [S: Pleban ClsMultiProc].
+3. **Block family re-pinned** [S: Pleban exec_block_transfer/
+   compare/string/io + PHK's encoding table]: LDI/CPI/CPSI/IO set PV
+   only at count exhaustion (Z untouched where MAME had set both);
+   the word2 trailing nibble's bit 3 is the repeat marker (8 =
+   single, 0 = repeat); block-I/O register roles swap between input
+   (port = opcode nib2) and output (memory = opcode nib2); CPSI
+   compares two MEMORY strings and advances both.
+4. **Presence model + single Z8010** (§2, docs/06 §8): open-bus 0xFF
+   answers the video probes "no card"; one MMU at port-lows
+   0xFC/0xF8; Z8010 descriptor byte protocol corrected (docs/06 §5).
+
+Conformance: `tests/test_z8001_conformance.py` (incl. the LDM frame
+round-trip regression), `tests/test_z8001_block_io.py` (19),
+`tests/test_board_reset.py` (26), `tests/test_trap_ack.py` (47) —
+run_all ALL GREEN.
+
+Deferred to 3f: real Z80C30 SCC semantics (Rx-ready so getchar
+returns), keyboard input, CIO (U78/U66) device models, the monitor
+menu, disk boot.
+
+*Compiled 2026-12-05; updated milestones 3c, 3d, 3e. Sources: bsdphk/PyReveng3
+examples/CBM900 (PHK RE, BSD-2-Clause); MichalPleban/commodore-900-emulator
+(MIT, behavioural reference); datamuseum.dk wiki Commodore/
 CBM900 (DDHF); boot ROM disassembly run locally. Confidence marks per
 house conventions.*
 

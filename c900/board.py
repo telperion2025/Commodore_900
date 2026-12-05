@@ -1,53 +1,109 @@
 """Board wiring: clock domains and device attachment.
 
-Reset memory map per docs/07-memory-map.md §2 [S: PHK PyReveng3
-mapping + boot ROM reset path]:
+Physical memory map per docs/07-memory-map.md §2 [S: Michal Pleban's
+emulator src/bus.c]:
 
-    0x00000000-0x000067FF  boot ROM (interleaved 0x6800-byte image)
-    0x00006800-0x00007815  unmapped (open bus; read value [TBD 3e])
-    0x00007816-0x0000FFFF  RAM (segment 0 above the ROM)
-    0x00800000-0x00800000 + 64KB*ram_kb/64KB  main RAM as segments 8+
-                           (one 64 KB segment per segment number; the
-                           ROM's RAM_check walks them [C])
-    video windows 0x3A/0x3E etc. are MMU-mapped and appear only via
-    MMU descriptors + video-card presence (3e), not at reset.
+    0x000000-0x007FFF  boot ROM, read-only (two 16 KB EPROMs,
+                        interleaved; includes the ROM's data area
+                        0x6800-0x7815)
+    0x080000-0x17FFFF  motherboard DRAM (1 MB on real machines,
+                        modelled as ram_kb): physical segments
+                        0x08-0x08+ram_kb/64-1, 64 KB per segment
+    everything else    open bus: reads return 0xFF, writes are
+                        ignored (no responder)
 
-Tier 1: the flat 8 MB core memory models this map by population;
-unmapped locations read as 0. An open-bus value (0xFF vs 0) matters
-for the ROM's video-detect probes and is decided in 3e.
+The open-bus value matters: the boot ROM's two-step video probes
+(segment 0x3E, then 0x37) write and read back a pattern; with no
+video card the read returns 0xFF, the probe fails and diagnostics
+fall back to the serial console [S: observed boot-ROM flow; PHK's
+disassembly Detect_HiRes/Detect_LoRes/No_Video labels].
+
+Tier 1: memory is a flat 8 MB bytearray with a presence model
+(class PhysicalMemory). The pre-3e "falsely detects hi-res" bug was
+the flat model answering the video probe.
 """
 
-# segment-0 memory map constants (docs/07 §2)
-ROM_TOP = 0x6800          # boot ROM image size / top of ROM window
-RAM_LOW = 0x7816          # RAM above the ROM in segment 0
-FIRST_RAM_SEG = 8         # main RAM starts at segment 8 [C]
+# physical map constants (docs/07 §2)
+ROM_WINDOW = 0x8000       # boot ROM window: 0x0000-0x7FFF [S: bus.c]
+OPEN_BUS = 0xFF           # no responder: reads return 0xFF [S]
+ROM_DATA_END = 0x7816     # end of the ROM's data area (copy_dataseg)
+FIRST_RAM_SEG = 8         # main RAM starts at physical segment 8 [S]
+
+
+class PhysicalMemory(bytearray):
+    """Flat 8 MB memory with a presence model.
+
+    Integer indexing enforces the map: ROM reads through, populated
+    RAM segments read/write, everything else reads OPEN_BUS and
+    ignores writes. ROM writes are ignored (read-only) [S: bus.c].
+    Slice access is raw (debug/harness use).
+    """
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.rom_size = 0
+        self.ram_seg_lo = FIRST_RAM_SEG
+        self.ram_seg_hi = FIRST_RAM_SEG - 1     # no RAM until reset
+
+    def _populated(self, addr):
+        seg = addr >> 16
+        return self.ram_seg_lo <= seg <= self.ram_seg_hi
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            a = key & 0x7FFFFF
+            if a < self.rom_size:
+                return super().__getitem__(a)
+            if self._populated(a):
+                return super().__getitem__(a)
+            return OPEN_BUS                # no responder [S]
+        return super().__getitem__(key)      # raw slice (debug)
+
+    def __setitem__(self, key, value):
+        if isinstance(key, int):
+            a = key & 0x7FFFFF
+            if a < self.rom_size:
+                return                      # ROM is read-only [S]
+            if self._populated(a):
+                super().__setitem__(a, value)
+                return
+            return                          # open bus: write ignored
+        super().__setitem__(key, value)      # raw slice (debug)
 
 
 class Board:
     def __init__(self, cpu, bus):
         self.cpu = cpu
         self.bus = bus
-        self.ram_kb = 512              # docs/02 §1.2: 512 KB min
+        self.ram_kb = 1024             # real machines: 1 MB [S: bus.c]
         self.mmus = []                 # (mmu, port_low, name), attach order
         self.segtrap_log = []           # (mmu_name, ack_word) per delivery
+        # presence-aware physical memory replaces the flat core memory
+        mem = PhysicalMemory(len(cpu.mem))
+        mem[:] = cpu.mem                 # preserve any pre-existing content
+        cpu.mem = mem
+        bus.mem = mem
+        self.mem = mem
         # wire IO callbacks to bus (width-aware since milestone 3b)
         cpu.io_read_b = lambda mode, addr: bus.read_io(mode, addr)
         cpu.io_read_w = lambda mode, addr: bus.read_io_w(mode, addr)
         cpu.io_write_b = lambda mode, addr, val: bus.write_io(mode, addr, val)
         cpu.io_write_w = lambda mode, addr, val: bus.write_io_w(mode, addr, val)
         # Z8010 in the CPU memory path (docs/02 §2 key decision):
-        # every memory cycle translates through the primary MMU
+        # every memory cycle translates through the MMU
         cpu.mem_xlate = self._xlate
 
     # ------------------------------------------------- translation path
 
     def _xlate(self, addr, is_fetch, is_write):
-        """One CPU memory cycle through the primary Z8010.
+        """One CPU memory cycle through the single Z8010.
 
-        The primary MMU (Special I/O port-low 0xFC, first attached)
-        translates CPU cycles [C pinned: the second MMU's role is
-        unresolved [TBD 3e] and it is command-only for now].
-        Suppressed cycles never reach memory (docs/06).
+        ONE Z8010 serves both Special I/O port-lows 0xFC and 0xF8
+        [S: Michal Pleban's emulator src/bus.c io_write decode — the
+        old two-MMU wiring routed descriptors to a secondary MMU and
+        left the translating one unprogrammed, causing the 3d-era
+        SLV trap at the first translated fetch]. Suppressed cycles
+        never reach memory (docs/06).
         """
         if not self.mmus:
             return addr, False
@@ -63,7 +119,7 @@ class Board:
     # -------------------------------------------------- trap-ack (3d)
 
     def step(self):
-        """One machine step: poll the Z8010s for segment-trap requests,
+        """One machine step: poll the Z8010 for segment-trap requests,
         then execute one CPU instruction [S: MAME SEGT_LINE ->
         Z8000_SEGTRAP; internal traps deliver first inside cpu.step]."""
         if not self.cpu.trap_req:
@@ -98,8 +154,10 @@ class Board:
         """Attach a Z8010 at its Special I/O port-low (0xFC / 0xF8).
 
         Wiring per docs/07-memory-map.md §4: port = (cmd << 8) | low.
-        Both MMUs share one Z8010SioBank registered over the Z8010
-        command space; the bank routes on the port's low byte.
+        The SAME Z8010 instance may be attached at both port-lows
+        [S: bus.c — one MMU, selected by either low byte]; one
+        Z8010SioBank registered over the Z8010 command space routes
+        on the port's low byte.
         """
         self.mmus.append((mmu, port_low, name))
         from .mmu.sio import Z8010SioBank
@@ -122,8 +180,12 @@ class Board:
         """Reset the board: clear RAM, place ROM, reset the CPU.
 
         rom_image: the interleaved boot image (c900.loader.
-        interleave_boot_roms); placed at 0x0000, window 0x0-0x67FF.
-        ram_kb: main RAM size in KB; must be a multiple of 64.
+        interleave_boot_roms), 0x8000 bytes, placed read-only at
+        0x000000. ram_kb: main RAM size in KB; must be a multiple
+        of 64. The boot ROM's RAM_check requires more than 8
+        populated segments (chktop: top segment > 0x0f), so 512 KB
+        fails the complement check and 1024 KB (the real machine's
+        size) is the default [S: Kevin Dedon's ramtest.s chktop].
         """
         if ram_kb is not None:
             if ram_kb % 64:
@@ -131,19 +193,20 @@ class Board:
             if not 64 <= ram_kb <= 2048:
                 raise ValueError('ram_kb must be 64..2048 [docs/02]')
             self.ram_kb = ram_kb
-        m = self.cpu.mem
-        # clear the whole linear space (unmapped areas included: the
-        # pre-reset contents of RAM are undefined, Tier 1 zeroes them)
+        m = self.mem
         m[:] = b'\x00' * len(m)
+        m.rom_size = 0
         if rom_image is not None:
-            if len(rom_image) > ROM_TOP:
+            if len(rom_image) != ROM_WINDOW:
                 raise ValueError(
-                    'boot image larger than the 0x6800 ROM window '
-                    '(%d bytes)' % len(rom_image))
-            m[0:len(rom_image)] = rom_image
-        # RAM regions exist conceptually; zeros model cleared RAM.
-        # Sanity-check the map arithmetic against docs/07 §2:
-        assert RAM_LOW < 0x10000 and ROM_TOP <= RAM_LOW
+                    'boot image must be the 0x%x-byte ROM window '
+                    '(%d bytes given)' % (ROM_WINDOW, len(rom_image)))
+            m[0:ROM_WINDOW] = rom_image     # raw slice: place the image
+            m.rom_size = ROM_WINDOW
+        # population window for the presence model
+        m.ram_seg_lo = FIRST_RAM_SEG
+        m.ram_seg_hi = FIRST_RAM_SEG + self.ram_kb // 64 - 1
+        # sanity-check the map arithmetic against docs/07 §2:
+        assert m.ram_seg_lo == 8 and m.ram_seg_hi >= m.ram_seg_lo
         self.cpu.reset()
         return self
-

@@ -61,7 +61,10 @@ def test_interleave():
         return
     from c900.loader import interleave_boot_roms
     img = interleave_boot_roms(ROM_LO, ROM_HI)
-    check('image is the 0x6800 mapped window', len(img) == 0x6800,
+    # 3e map [S docs/07 §2]: the full interleaved pair IS the 0x8000
+    # ROM window (two 16 KB EPROMs; code 0x0000-0x67FF, data to
+    # 0x7815, window to 0x7FFF)
+    check('image is the full 0x8000 ROM window', len(img) == 0x8000,
           hex(len(img)))
     # anchors verified against PHK's annotated disassembly (docs/07)
     anchors = {
@@ -99,15 +102,21 @@ def _raises(fn, *a):
 
 
 def test_reset_map():
-    """[S docs/07 §2] ROM window, RAM placement, reset vector."""
+    """[S docs/07 §2] ROM window, RAM placement, presence model."""
     cpu, board = fresh()
-    image = bytes((i ^ 0xA5) & 0xFF for i in range(0x6800))
+    image = bytes((i ^ 0xA5) & 0xFF for i in range(0x8000))
     board.reset(rom_image=image)
     m = cpu.mem
     check('ROM image at 0x0', bytes(m[0:0x100]) == image[:0x100], 'diff')
-    check('ROM top intact', m[0x67FF] == image[0x67FF], hex(m[0x67FF]))
-    check('RAM above ROM starts zeroed', m[0x7816] == 0, hex(m[0x7816]))
-    check('oversized image rejected', _raises(
+    check('ROM window top intact', m[0x7FFF] == image[0x7FFF],
+          hex(m[0x7FFF]))
+    check('RAM at segment 8 starts zeroed', m[0x080000] == 0,
+          hex(m[0x080000]))
+    check('open bus reads 0xFF with no responder', m[0x3E0000] == 0xFF,
+          hex(m[0x3E0000]))
+    check('open bus writes ignored', not _writes_change(m, 0x3E0000))
+    check('ROM writes ignored (read-only)', not _writes_change(m, 0x100))
+    check('wrong-size image rejected', _raises(
         board.reset, b'\x00' * 0x7000), 'accepted')
     # ram_kb validation
     check('ram_kb must be a 64 multiple', _raises(
@@ -116,10 +125,18 @@ def test_reset_map():
         board.reset, None, 4096), 'accepted')
 
 
+def _writes_change(m, addr):
+    before = m[addr]
+    try:
+        m[addr] = before ^ 0xFF
+    finally:
+        return m[addr] != before
+
+
 def test_synthetic_rom_boot():
     """A hand-built minimal ROM boots: FCW/PC from 2/4, code runs."""
     cpu, board = fresh()
-    rom = bytearray(0x100)
+    rom = bytearray(0x8000)          # must fill the whole ROM window
     rom[0:2] = (0xE81B).to_bytes(2, 'big')       # reserved word
     rom[2:4] = (0xC000).to_bytes(2, 'big')       # FCW: segmented+system
     # reset PC longword at 4: segment 0, offset 0x20
@@ -157,7 +174,10 @@ def test_real_rom_gate():
     cpu, bus, board = make_machine(
         boot_roms=(ROM_LO, ROM_HI))
     # FCW comes from PSA word 2 [S: MAME + ROM PSA; word 0 is reserved]
-    check('reset FCW is the ROM PSA word 2', cpu.fcw == 0xC000, hex(cpu.fcw))
+    # FCW from the ROM's PSA word 1 (offset 2); word 0 (0xE81B) is
+    # the reserved word [S: PHK's disassembly PSA layout]
+    check('reset FCW is the ROM PSA word 1', cpu.fcw == 0xC000,
+          hex(cpu.fcw))
     check('reset PC = 0x38', cpu.pc == 0x38, hex(cpu.pc))
     seen = set()
     err = None

@@ -1170,41 +1170,72 @@ def i_lda(c, op, f):
 
 @_I('ldm')
 def i_ldm(c, op, f):
+    """LDM load/store multiple [S: MAME z8000 LDM family, BSD-3].
+
+    Word1 NIB3 selects the direction: 0001 = load multiple (memory
+    -> registers), 1001 = store multiple (registers -> memory).
+    Word2 carries the first register in bits 8-11 (destination for
+    loads, source for stores) and n-1 in bits 0-3.
+
+    The register-indirect base lives in word1 NIB2 (@rs / @rd), in
+    the EVEN register of the pair; LDM has NO auto-increment forms
+    (see the NOTE below).  The real C900 boot ROM's
+    entire register-frame discipline is built on the store form:
+    `sub r15,#0x20; ldm @r14+,r0` saves r0-r15 in place (net SP
+    unchanged), and the matching `ldm r0,@r14+` epilogue restores
+    them.  Treating the store form as a load wiped r0-r15 with
+    open-bus garbage at every frame save (found live: SCC-putchar
+    backend at 0x0bc8)."""
     words = [op, c.fetch_w()]
-    # word2: 0000 dddd 0000 nmin1
-    # MAME: GET_DST(OP1,NIB1) = bits 8-11; GET_CNT(OP1,NIB3) = bits 0-3
-    dst = (words[1] >> 8) & 15
+    subop = op & 15
+    reg = (words[1] >> 8) & 15
     cnt = (words[1] & 15) + 1
     if 'addr' in f.trailing:
+        # DA/X forms: ldm rd,addr,n (load) / ldm addr,rs,n (store)
         addr = c.fetch_addr()
         if 's' in f.fields and f.fields['s'][1]:
             base = c.nib(words, f.fields['s'][0])
             addr = c.addr_add(addr, c.rw(base))
-        while cnt:
-            c.set_rw(dst, c.rd_w(addr))
-            addr = c.addr_add(addr, 2)
-            dst = (dst + 1) & 15
-            cnt -= 1
-    elif 'ssN0' in f.handler or 'ddN0' in f.handler:
-        # ldm rd,@rs,n : src indirect pair in word1 NIB2
-        spos, _ = f.fields['s']
-        src = c.nib(words, spos)
-        addr = c.addr_from_reg(src)
-        while cnt:
-            c.set_rw(dst, c.rd_w(addr))
-            addr = c.addr_add(addr, 2)
-            dst = (dst + 1) & 15
-            cnt -= 1
+        if subop == 1:
+            while cnt:
+                c.set_rw(reg, c.rd_w(addr))
+                addr = c.addr_add(addr, 2)
+                reg = (reg + 1) & 15
+                cnt -= 1
+        else:
+            while cnt:
+                c.wr_w(addr, c.rw(reg))
+                addr = c.addr_add(addr, 2)
+                reg = (reg + 1) & 15
+                cnt -= 1
     else:
-        # ldm addr,rs,n : source regs, write to fetched address
-        spos, _ = f.fields['s']
-        src = c.nib(words, spos)
-        addr = c.fetch_addr()
-        while cnt:
-            c.wr_w(addr, c.rw(src))
-            addr = c.addr_add(addr, 2)
-            src = (src + 1) & 15
-            cnt -= 1
+        # register-indirect forms: base pair in word1 NIB2; the pair
+        # lives in the EVEN register (nib & 0xE), the N bit (nib & 1)
+        # selects post-increment
+        pair = c.nib(words, 2)
+        addr = c.addr_from_reg(pair & 0xE)
+        if subop == 1:
+            # ldm rd,@rs,n : load multiple from [pair]
+            while cnt:
+                c.set_rw(reg, c.rd_w(addr))
+                addr = c.addr_add(addr, 2)
+                reg = (reg + 1) & 15
+                cnt -= 1
+        else:
+            # ldm @rd,rs,n : store multiple to [pair]
+            while cnt:
+                c.wr_w(addr, c.rw(reg))
+                addr = c.addr_add(addr, 2)
+                reg = (reg + 1) & 15
+                cnt -= 1
+        # NOTE: no post-increment.  LDM has no auto-increment forms
+        # [S: Michal Pleban's emulator src/cpu.c exec_ldm — and the
+        # boot ROM's own frame discipline confirms it: `sub r15,#0x20;
+        # ldm @r14,r0` saves r0-r15 at [r15] leaving r15 at the frame
+        # base, and the epilogue `ldm r0,@r14; add r15,#0x20; ret`
+        # restores in place, the add releasing the frame].  The low
+        # bit of NIB2 selects the pair's even register, not an
+        # auto-increment flag.
 
 
 # ================================================================= EX
@@ -1964,539 +1995,31 @@ def i_rrdb(c, op, f):
 
 # ================================================================= block
 
-def _block_move(c, op, down):
-    """ldi/ldir/ldd/lddr @rd,@rs,rr.
+def _block_move(c, op, down, size='w'):
+    """ldi/ldir/ldd/lddr (+ byte forms ldib/ldibr/lddb/lddrb).
 
-    MAME: WRIR_W(dst, RDIR_W(src)); src/dst addr regs advance +2 (ldi)
-    or -2 (ldd); count reg decrements; when it reaches 0, V and Z are
-    set, else both cleared; repeat (pc -= 4) iff count remains and the
-    word2 cc nibble is 0 (the assembler encodes ldir with cc=0)."""
+    MAME: WRIR_W(dst, RDIR_W(src)); src/dst addr regs advance +2/+1
+    (word/byte, ldi) or -2/-1 (ldd); count reg decrements; when it
+    reaches 0, PV is set, else cleared (Z is not touched); repeat
+    (pc -= 4) iff count remains and the word2 trailing nibble's bit 3
+    is 0 (PHK's
+    encoding table: LDI ends ...1000, LDIR ends ...0000 — the
+    condition/repeat nibble is word2 bits 0-3, NOT bits 12-15)."""
     w2 = c.fetch_w()
     src_reg = (op >> 4) & 15
     cnt = (w2 >> 8) & 15
     dst_reg = (w2 >> 4) & 15
-    cc = (w2 >> 12) & 15
-    c.wr_w(c.addr_from_reg(dst_reg), c.rd_w(c.addr_from_reg(src_reg)))
-    if down:
-        c.sub_from_addr_reg(src_reg, 2)
-        c.sub_from_addr_reg(dst_reg, 2)
-    else:
-        c.add_to_addr_reg(src_reg, 2)
-        c.add_to_addr_reg(dst_reg, 2)
-    new_cnt = (c.rw(cnt) - 1) & 0xFFFF
-    c.set_rw(cnt, new_cnt)
-    if new_cnt:
-        c.fcw &= ~(F_PV | F_Z)
-        if cc == 0:
-            c._advance(-4)
-    else:
-        c.fcw |= F_PV | F_Z
-
-
-def _block_cp(c, op, down, repeat):
-    """cpi/cpir/cpd/cpdr rd,@rs,rr,cc.
-
-    MAME: CPW(rd, RDIR_W(src)) sets C/S/PV; Z is then re-derived from
-    the cc condition; src addr reg advances +2/-2; count decrements,
-    V set when it hits 0; repeat (pc -= 4) while count nonzero and
-    Z clear (cpir/cpdr only, by encoding)."""
-    w2 = c.fetch_w()
-    src_reg = (op >> 4) & 15
-    cnt = (w2 >> 8) & 15
-    dst = (w2 >> 4) & 15
-    cc = (w2 >> 12) & 15
-    c.k_sub(c.rw(dst), c.rd_w(c.addr_from_reg(src_reg)), 0xFFFF, 16, False)
-    if c.cc(cc):
-        c.fcw |= F_Z
-    else:
-        c.fcw &= ~F_Z
-    if down:
-        c.sub_from_addr_reg(src_reg, 2)
-    else:
-        c.add_to_addr_reg(src_reg, 2)
-    new_cnt = (c.rw(cnt) - 1) & 0xFFFF
-    c.set_rw(cnt, new_cnt)
-    if new_cnt:
-        c.fcw &= ~F_PV
-        if repeat and not (c.fcw & F_Z):
-            c._advance(-4)
-    else:
-        c.fcw |= F_PV
-
-
-@_I('ldi', 'ldir', 'ldd', 'lddr')
-def i_block_move(c, op, f):
-    # word1 NIB3 sub-op: 0001 = ldi/ldir (up), 1001 = ldd/lddr (down)
-    down = '_1001_' in f.handler
-    _block_move(c, op, down)
-
-
-@_I('cpi', 'cpir', 'cpd', 'cpdr')
-def i_block_cp(c, op, f):
-    # word1 NIB3 sub-op: 0000 cpi, 0100 cpir, 1000 cpd, 1100 cpdr
-    down = '_1000_' in f.handler or '_1100_' in f.handler
-    repeat = '_0100_' in f.handler or '_1100_' in f.handler
-    _block_cp(c, op, down, repeat)
-
-
-# ================================================================= control
-
-@_I('jr')
-def i_jr(c, op, f):
-    # disp8 is SIGNED and word-scaled (MAME GET_DSP8: dsp8 * 2)
-    cond = (op >> 8) & 15
-    dsp = s8(op & 0xFF) * 2
-    if c.cc(cond):
-        c.set_pc(c.addr_add(c.pc, dsp))
-
-
-@_I('djnz')
-def i_djnz(c, op, f):
-    # disp7 is unsigned, BACKWARD only (MAME: addr_sub(pc, 2*dsp7));
-    # the decrement does NOT touch the flags
-    d = (op >> 8) & 15
-    dsp = 2 * (op & 0x7F)
-    v = (c.rw(d) - 1) & 0xFFFF
-    c.set_rw(d, v)
-    if v != 0:
-        c.set_pc(c.addr_sub(c.pc, dsp))
-
-
-@_I('dbjnz')
-def i_dbjnz(c, op, f):
-    d = (op >> 8) & 15
-    dsp = 2 * (op & 0x7F)
-    v = (c.rb(d) - 1) & 0xFF
-    c.set_rb(d, v)
-    if v != 0:
-        c.set_pc(c.addr_sub(c.pc, dsp))
-
-
-@_I('calr')
-def i_calr(c, op, f):
-    # MAME convention (exec + dasm agree): bit11 clear -> dsp = -2*d
-    # (backward); bit11 set -> dsp = 4096 - 2*(d & 2047) (forward).
-    # NOTE: this is NOT plain two's-complement; flagged [C] in
-    # 04-conformance-suite.md pending verification against real hardware.
-    d = op & 0xFFF
-    if d & 0x800:
-        dsp = 0x1000 - 2 * (d & 0x7FF)
-    else:
-        dsp = -2 * (d & 0x7FF)
-    c.push_pc()
-    c.set_pc(c.addr_add(c.pc, dsp))
-
-
-@_I('jp')
-def i_jp(c, op, f):
-    words = [op]
-    _fetch_words(c, f, words)
-    cond = c.nib(words, f.fields['c'][0])
-    if not c.cc(cond):
-        return
-    if 'addr' in f.trailing:
-        addr = c.fetch_addr()
-        if 's' in f.fields and f.fields['s'][1]:
-            base = c.nib(words, f.fields['s'][0])
-            addr = c.addr_add(addr, c.rw(base))
-        c.set_pc_addr(addr)
-    else:
-        # jp cc,rd
-        dpos, dN = f.fields['d']
-        c.set_pc_reg(c.nib(words, dpos))
-
-
-@_I('call')
-def i_call(c, op, f):
-    words = [op]
-    _fetch_words(c, f, words)
-    if 'addr' in f.trailing:
-        addr = c.fetch_addr()
-        if 's' in f.fields and f.fields['s'][1]:
-            base = c.nib(words, f.fields['s'][0])
-            addr = c.addr_add(addr, c.rw(base))
-        c.push_pc()
-        c.set_pc_addr(addr)
-    else:
-        # call @rd
-        dpos, dN = f.fields['d']
-        c.push_pc()
-        c.set_pc_reg(c.nib(words, dpos))
-
-
-@_I('ret')
-def i_ret(c, op, f):
-    cond = op & 15
-    if c.cc(cond):
-        if c.seg_mode():
-            c.set_pc_long(c.popl())
-        else:
-            c.set_pc(c.popw())
-
-
-@_I('iret')
-def i_iret(c, op, f):
-    if c._priv():
-        return
-    if c.seg_mode():
-        c.set_pc_long(c.popl())
-    else:
-        c.set_pc(c.popw())
-    c.change_fcw(c.popw())
-
-
-@_I('halt')
-def i_halt(c, op, f):
-    if c._priv():
-        return
-    c.halt = True
-
-
-@_I('nop')
-def i_nop(c, op, f):
-    pass
-
-
-@_I('sc')
-def i_sc(c, op, f):
-    c.trap_req = TRAP_SYSCALL
-
-
-@_I('bpt')
-def i_bpt(c, op, f):
-    c.trap_req = TRAP_BREAKPOINT
-
-
-# ================================================================= flags
-
-@_I('setflg')
-def i_setflg(c, op, f):
-    c.fcw |= op & FLAG_MASK4
-
-
-@_I('resflg')
-def i_resflg(c, op, f):
-    c.fcw &= ~(op & FLAG_MASK4)
-
-
-@_I('comflg')
-def i_comflg(c, op, f):
-    c.fcw ^= op & FLAG_MASK4
-
-
-@_I('tcc')
-def i_tcc(c, op, f):
-    # MAME ZAF: destination is only written when the condition is TRUE,
-    # and it is an OR with 1 (bit 0 set), not an assignment.
-    cond = op & 15
-    d = (op >> 4) & 15
-    if c.cc(cond):
-        c.set_rw(d, c.rw(d) | 1)
-
-
-@_I('tccb')
-def i_tccb(c, op, f):
-    cond = op & 15
-    d = (op >> 4) & 15
-    if c.cc(cond):
-        c.set_rb(d, c.rb(d) | 1)
-
-
-# ================================================================= system
-
-@_I('ldctl')
-def i_ldctl(c, op, f):
-    if c._priv():
-        return
-    ctrl = op & 7
-    reg = (op >> 4) & 15
-    if op & 0x0008:   # ldctl ctrl,rs (write)
-        v = c.rw(reg)
-        if ctrl == 2:
-            c.change_fcw(v)
-        elif ctrl == 3:
-            c.refresh = v
-        elif ctrl == 4:
-            c.psapseg = v
-        elif ctrl == 5:
-            c.psapoff = (c.psapoff & ~0xFF00) | (v & 0xFF00)
-        elif ctrl == 6:
-            c.nspseg = v
-        elif ctrl == 7:
-            c.nspoff = v
-    else:             # ldctl rd,ctrl (read)
-        if ctrl == 2:
-            v = c.fcw
-        elif ctrl == 3:
-            v = c.refresh
-        elif ctrl == 4:
-            v = c.psapseg
-        elif ctrl == 5:
-            v = c.psapoff & 0xFF00
-        elif ctrl == 6:
-            v = c.nspseg
-        elif ctrl == 7:
-            v = c.nspoff
-        else:
-            v = 0
-        c.set_rw(reg, v)
-
-
-@_I('ldctlb')
-def i_ldctlb(c, op, f):
-    if c._priv():
-        return
-    reg = (op >> 4) & 15
-    if op & 0x0008:   # ldctlb flags,rbd
-        c.fcw = (c.fcw & 0xFF00) | (c.rb(reg) & 0xFC)
-    else:             # ldctlb rbd,flags
-        c.set_rb(reg, c.fcw & 0xFC)
-
-
-@_I('ldps')
-def i_ldps(c, op, f):
-    # MAME Z39: segmented: fcw = word at addr+2, pc = LONG at addr+4;
-    # non-segmented: fcw = word at addr, pc = word at addr+2.
-    if c._priv():
-        return
-    a = c.addr_from_reg((op >> 4) & 15)
-    if c.seg_mode():
-        new_fcw = c.rd_w(c.addr_add(a, 2))
-        c.change_fcw(new_fcw)
-        c.set_pc_long(c.rd_l(c.addr_add(a, 4)))
-    else:
-        new_fcw = c.rd_w(a)
-        c.change_fcw(new_fcw)
-        c.set_pc(c.rd_w(c.addr_add(a, 2)))
-
-
-@_I('di')
-def i_di(c, op, f):
-    # MAME Z7C_0000_00ii: i2 in NIB3 (bits 0-1 of the opcode word);
-    # di i2 keeps the interrupt-enable bits NAMED by i2 (bit0 -> NVIE
-    # bit11, bit1 -> VIE bit12) and clears the rest: di 0 disables both,
-    # di 3 is a no-op.
-    if c._priv():
-        return
-    i2 = op & 3
-    c.change_fcw(c.fcw & ((i2 << 11) | 0xE7FF))
-
-
-@_I('ei')
-def i_ei(c, op, f):
-    # MAME Z7C_0000_01ii: fcw |= ((~i2) << 11) & 0x1800: i2 bit0 -> NVIE
-    # (bit11), bit1 -> VIE (bit12); the bits NAMED in i2 are the ones left
-    # alone (ei 0 enables both, ei 1 enables VIE only, ei 3 is a no-op).
-    if c._priv():
-        return
-    i2 = op & 3
-    c.change_fcw(c.fcw | (((~i2) & 3) << 11))
-
-
-# ================================================================= misc
-
-@_I('extsb')
-def i_extsb(c, op, f):
-    # MAME ZB1_dddd_0000: RW(dst) = (int16_t)(int8_t)RW(dst)
-    # (low byte of the WORD register, not byte-register numbering)
-    d = (op >> 4) & 15
-    c.set_rw(d, s8(c.rw(d) & 0xFF) & 0xFFFF)
-
-
-@_I('exts')
-def i_exts(c, op, f):
-    # MAME ZB1_dddd_1010: RL(dst) = (int32_t)(int16_t)RL(dst)
-    # (sign bit comes from the LOW word of the long register)
-    d = (op >> 4) & 15
-    c.set_rl(d, s16(c.rw((d & 0xE) + 1)) & 0xFFFFFFFF)
-
-
-@_I('extsl')
-def i_extsl(c, op, f):
-    # MAME ZB1_dddd_0111: RQ(dst) = (int64_t)(int32_t)RQ(dst)
-    # (sign bit from the LOW long of the quad register)
-    d = (op >> 4) & 15
-    c.set_rq(d, s32(c.rl((d & 0xC) + 2)) & 0xFFFFFFFFFFFFFFFF)
-
-
-@_I('dab')
-def i_dab(c, op, f):
-    # MAME ZB0_dddd_0000: direction from DA; low fix on H or nibble>9;
-    # high fix (sets C) on C or high nibble>9 checked AFTER low fix.
-    d = (op >> 4) & 15
-    result = c.rb(d)
-    subtract = bool(c.fcw & F_DA)
-    if (c.fcw & F_H) or ((result & 0x0F) > 0x09):
-        result = (result - 0x06) if subtract else (result + 0x06)
-    highfix = bool(c.fcw & F_C) or (((result >> 4) & 0x0F) > 0x09)
-    if highfix:
-        result = (result - 0x60) if subtract else (result + 0x60)
-    result &= 0xFF
-    c.fcw &= ~(F_C | F_Z | F_S)
-    c._zs(result, 8, 0xFF)
-    if highfix:
-        c.fcw |= F_C
-    c.set_rb(d, result)
-
-
-# ================================================================= I/O
-
-def _io(c, op, f, is_in, size, special):
-    """I/O forms:
-      Z3B/Z3A_dddd_0100_imm16  in/inb rd,imm16      (dst at NIB2)
-      Z3B/Z3A_ssss_0110_imm16  out/outb imm16,rs    (src at NIB2)
-      Z3B/Z3A_dddd_0101_imm16  sin/sinb            (special I/O)
-      Z3B/Z3A_ssss_0111_imm16  sout/soutb
-      Z3D/Z3C_ssss_dddd        in/inb rd,@rs        (port in rs, dst NIB3)
-      Z3F/Z3E_dddd_ssss        out/outb @rd,rs      (port pair rd, src NIB3)
-    """
-    mode = 1 if special else 0
-    words = [op]
-    if f.trailing:                       # imm16 port operand
-        port = c.fetch_w()
-        key = 'd' if is_in else 's'
-        reg = c.nib(words, f.fields[key][0])
-    else:                                  # register-indirect port
-        if is_in:
-            port = c.rw(c.nib(words, f.fields['s'][0]))
-            reg = c.nib(words, f.fields['d'][0])
-        else:
-            port = c.rw(c.nib(words, f.fields['d'][0]))
-            reg = c.nib(words, f.fields['s'][0])
-    if is_in:
-        v = c.io_read_b(mode, port) if size == 'b' else c.io_read_w(mode, port)
-        (c.set_rb if size == 'b' else c.set_rw)(reg, v)
-    else:
-        v = c.rb(reg) if size == 'b' else c.rw(reg)
-        if size == 'b':
-            c.io_write_b(mode, port, v)
-        else:
-            c.io_write_w(mode, port, v)
-
-
-@_I('in')
-def i_in(c, op, f):
-    if c._priv():
-        return
-    _io(c, op, f, True, 'w', False)
-
-
-@_I('inb')
-def i_inb(c, op, f):
-    if c._priv():
-        return
-    _io(c, op, f, True, 'b', False)
-
-
-@_I('out')
-def i_out(c, op, f):
-    if c._priv():
-        return
-    _io(c, op, f, False, 'w', False)
-
-
-@_I('outb')
-def i_outb(c, op, f):
-    if c._priv():
-        return
-    _io(c, op, f, False, 'b', False)
-
-
-@_I('sin')
-def i_sin(c, op, f):
-    _io(c, op, f, True, 'w', True)
-
-
-@_I('sinb')
-def i_sinb(c, op, f):
-    _io(c, op, f, True, 'b', True)
-
-
-@_I('sout')
-def i_sout(c, op, f):
-    _io(c, op, f, False, 'w', True)
-
-
-@_I('soutb')
-def i_soutb(c, op, f):
-    _io(c, op, f, False, 'b', True)
-
-
-# ------------------------------------------------- block I/O [MAME Z3A/Z3B]
-
-def _block_io(c, op, f, is_in, size, special, down):
-    """Block I/O: ini/inib/outi/outib (+ sin/sout + dec variants).
-
-    Semantics per the MAME Z8000 core (BSD-3-Clause, credited), which
-    is this project's behavioural reference (docs/04). Two-word
-    encoding:
-      opcode nib2  = memory-side ADDRESS-pair register
-      word2 nib1   = counter register
-      word2 nib2   = port register (holds the 16-bit port number)
-      word2 nib3   = cc nibble; repeat iff 0
-    Behaviour: one byte/word transfers between the port and
-    memory[address pair]; the address register advances +1/+2 (inc
-    forms) or -1/-2 (dec forms); the counter register decrements;
-    PV and Z are set when the counter reaches 0, else cleared; the
-    instruction repeats (pc rewound 4 bytes) while the counter is
-    nonzero and cc == 0. Privileged: normal mode traps.
-    """
-    if c._priv():
-        return
-    w2 = c.fetch_w()
-    addr_reg = (op >> 4) & 15
-    cnt = (w2 >> 8) & 15
-    port_reg = (w2 >> 4) & 15
     cc = w2 & 15
-    mode = 1 if special else 0
-    step = 2 if size == 'w' else 1
-    addr = c.addr_from_reg(addr_reg)
-    if is_in:
-        v = (c.io_read_b(mode, c.rw(port_reg)) if size == 'b'
-             else c.io_read_w(mode, c.rw(port_reg)))
-        if size == 'b':
-            c.wr_b(addr, v)
-        else:
-            c.wr_w(addr, v)
+    step = 1 if size == 'b' else 2
+    sa, da = c.addr_from_reg(src_reg), c.addr_from_reg(dst_reg)
+    if size == 'b':
+        c.wr_b(da, c.rd_b(sa))
     else:
-        v = c.rd_b(addr) if size == 'b' else c.rd_w(addr)
-        if size == 'b':
-            c.io_write_b(mode, c.rw(port_reg), v)
-        else:
-            c.io_write_w(mode, c.rw(port_reg), v)
+        c.wr_w(da, c.rd_w(sa))
     if down:
-        c.sub_from_addr_reg(addr_reg, step)
-    else:
-        c.add_to_addr_reg(addr_reg, step)
+        step = -step
+    c.add_to_addr_reg(src_reg, step)
+    c.add_to_addr_reg(dst_reg, step)
     new_cnt = (c.rw(cnt) - 1) & 0xFFFF
     c.set_rw(cnt, new_cnt)
-    if new_cnt:
-        c.fcw &= ~(F_PV | F_Z)
-        if cc == 0:
-            c._advance(-4)
-    else:
-        c.fcw |= F_PV | F_Z
-
-
-for _mnem, _in, _sz, _sp, _dn in (
-        ('inib', True, 'b', False, False),
-        ('sinib', True, 'b', True, False),
-        ('outib', False, 'b', False, False),
-        ('soutib', False, 'b', True, False),
-        ('indb', True, 'b', False, True),
-        ('sindb', True, 'b', True, True),
-        ('outdb', False, 'b', False, True),
-        ('soutdb', False, 'b', True, True),
-        ('ini', True, 'w', False, False),
-        ('sini', True, 'w', True, False),
-        ('outi', False, 'w', False, False),
-        ('souti', False, 'w', True, False),
-        ('ind', True, 'w', False, True),
-        ('sind', True, 'w', True, True),
-        ('outd', False, 'w', False, True),
-        ('soutd', False, 'w', True, True),
-):
-    _I(_mnem)(eval(  # noqa: S307  (closed, trusted namespace)
-        'lambda c, op, f: _block_io(c, op, f, %r, %r, %r, %r)'
-        % (_in, _sz, _sp, _dn)))
-
+    # [S: Michal Pleban's emulator exec_block_transfer]: PV is set when

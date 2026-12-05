@@ -80,7 +80,7 @@ Key decisions:
 | 0 | Asset collection: ROMs, Coherent disks, kernel source inventory, memory map reconstruction | Asset register entry |
 | 1 | Z8001 core passes instruction test suite | Tier 1 CPU |
 | 2 | Z8010 MMU + system/normal mode translation correct | Protected modes work |
-| 3 | ROMs boot to diagnostic output | Tier 1 machine (3a memory map + 3b MMU wiring + 3c board skeleton + 3d trap-ack — reset FCW fixed to PSA word 2, MMU in the CPU path, full trap cycle + segment-trap acknowledge delivered & exercised by the real ROM, 2026-12-05 → docs/06 §9, docs/07 §10; 3e video-presence + first output remain) |
+| 3 | ROMs boot to diagnostic output | Tier 1 machine (3a memory map + 3b MMU wiring + 3c board skeleton + 3d trap-ack + **3e first output, DONE 2026-12-05** — the real boot ROM prints its banner, `Memory test: 1024K OK` and the CIO1 register-test line on the SCC console and halts in the getchar keyboard-wait; root causes fixed: LDM store form, mbit family, block-family semantics re-pinned to Michal Pleban's emulator, presence-aware memory with open-bus 0xFF, single Z8010 at port-lows 0xFC/0xF8 → docs/06 §9-10, docs/07 §11; remaining: 3f keyboard input + real SCC/CIO semantics) |
 | 4 | 6545-1 console renders H-19-style output | Server console interactive |
 | 5 | Coherent boots to shell | **Project success gate** |
 | 6 | 8563 lo-res graphics + hi-res 1024x800 Tier 1 model | Workstation config |
@@ -110,5 +110,5 @@ Key decisions:
 - github.com/bsdphk/PyReveng3 (FDC RE)
 - bitsavers Z8000 CPU Technical Manual (Mar81)
 
-*Spec v1.3, 2026-12-05 — v1.2 updated at 3c; milestone table updated at 3d (trap vectoring, segment-trap acknowledge).*
+*Spec v1.4, 2026-12-05 — v1.3 at 3d; milestone table updated at 3e (first diagnostic output; core LDM/block-family fixes; presence-aware memory).*
 
