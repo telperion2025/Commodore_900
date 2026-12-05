@@ -21,9 +21,11 @@ unless marked [C]):**
 
 ## 1. ROM images (asset register)
 
-Fetched from PHK's PyReveng3 `examples/CBM900/` (his dumps of the
-datamuseum.dk machine's EPROMs), committed under `assets/roms/`
-(abandonware policy per .gitignore):
+Checksums of the dumps used for this analysis (fetched from
+github.com/bsdphk/PyReveng3 `examples/CBM900/`, BSD-2-Clause — his
+dumps of the datamuseum.dk machine's EPROMs). **Not committed to this
+repo** (the project's GitHub push path mangles binaries; fetch them
+from PyReveng3 or datamuseum.dk when needed):
 
 | File | Size | MD5 | Role |
 |---|---|---|---|
@@ -35,7 +37,9 @@ datamuseum.dk machine's EPROMs), committed under `assets/roms/`
 | MCU_WDC_U10.bin | 2048 | c4ce1a0cd0dfb0eec249d973c3d77311 | HDD controller MCU (Intel 8049) |
 
 The two boot EPROMs are the even/odd byte pair of one 16-bit image;
-PHK's `mem.Stackup` interleaves them [S].
+PHK's `mem.Stackup` interleaves them [S]. The port-test table at ROM
+0x01000C26 and the 6845/chargen tables below refer to addresses in
+that interleaved image.
 
 ## 2. Physical/segmented memory map at reset
 
