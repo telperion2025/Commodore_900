@@ -2335,3 +2335,82 @@ def i_sout(c, op, f):
 @_I('soutb')
 def i_soutb(c, op, f):
     _io(c, op, f, False, 'b', True)
+
+
+# ------------------------------------------------- block I/O [MAME Z3A/Z3B]
+
+def _block_io(c, op, f, is_in, size, special, down):
+    """Block I/O: ini/inib/outi/outib (+ sin/sout + dec variants).
+
+    Semantics per the MAME Z8000 core (BSD-3-Clause, credited), which
+    is this project's behavioural reference (docs/04). Two-word
+    encoding:
+      opcode nib2  = memory-side ADDRESS-pair register
+      word2 nib1   = counter register
+      word2 nib2   = port register (holds the 16-bit port number)
+      word2 nib3   = cc nibble; repeat iff 0
+    Behaviour: one byte/word transfers between the port and
+    memory[address pair]; the address register advances +1/+2 (inc
+    forms) or -1/-2 (dec forms); the counter register decrements;
+    PV and Z are set when the counter reaches 0, else cleared; the
+    instruction repeats (pc rewound 4 bytes) while the counter is
+    nonzero and cc == 0. Privileged: normal mode traps.
+    """
+    if c._priv():
+        return
+    w2 = c.fetch_w()
+    addr_reg = (op >> 4) & 15
+    cnt = (w2 >> 8) & 15
+    port_reg = (w2 >> 4) & 15
+    cc = w2 & 15
+    mode = 1 if special else 0
+    step = 2 if size == 'w' else 1
+    addr = c.addr_from_reg(addr_reg)
+    if is_in:
+        v = (c.io_read_b(mode, c.rw(port_reg)) if size == 'b'
+             else c.io_read_w(mode, c.rw(port_reg)))
+        if size == 'b':
+            c.wr_b(addr, v)
+        else:
+            c.wr_w(addr, v)
+    else:
+        v = c.rd_b(addr) if size == 'b' else c.rd_w(addr)
+        if size == 'b':
+            c.io_write_b(mode, c.rw(port_reg), v)
+        else:
+            c.io_write_w(mode, c.rw(port_reg), v)
+    if down:
+        c.sub_from_addr_reg(addr_reg, step)
+    else:
+        c.add_to_addr_reg(addr_reg, step)
+    new_cnt = (c.rw(cnt) - 1) & 0xFFFF
+    c.set_rw(cnt, new_cnt)
+    if new_cnt:
+        c.fcw &= ~(F_PV | F_Z)
+        if cc == 0:
+            c._advance(-4)
+    else:
+        c.fcw |= F_PV | F_Z
+
+
+for _mnem, _in, _sz, _sp, _dn in (
+        ('inib', True, 'b', False, False),
+        ('sinib', True, 'b', True, False),
+        ('outib', False, 'b', False, False),
+        ('soutib', False, 'b', True, False),
+        ('indb', True, 'b', False, True),
+        ('sindb', True, 'b', True, True),
+        ('outdb', False, 'b', False, True),
+        ('soutdb', False, 'b', True, True),
+        ('ini', True, 'w', False, False),
+        ('sini', True, 'w', True, False),
+        ('outi', False, 'w', False, False),
+        ('souti', False, 'w', True, False),
+        ('ind', True, 'w', False, True),
+        ('sind', True, 'w', True, True),
+        ('outd', False, 'w', False, True),
+        ('soutd', False, 'w', True, True),
+):
+    _I(_mnem)(eval(  # noqa: S307  (closed, trusted namespace)
+        'lambda c, op, f: _block_io(c, op, f, %r, %r, %r, %r)'
+        % (_in, _sz, _sp, _dn)))
