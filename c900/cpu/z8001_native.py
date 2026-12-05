@@ -44,6 +44,20 @@ TRAP_PRIVILEGED = 2
 TRAP_SYSCALL = 3
 TRAP_BREAKPOINT = 4
 TRAP_EPU = 5
+TRAP_SEGMENT = 6          # Z8010 segment trap (machine layer requests)
+
+# PSA vector-table offsets (Z8001, 8-byte entries) [S: MAME z8000cpu.h
+# (RST/EPU/TRAP/SYSCALL/SEGTRAP/NMI/NVI/VI = psap + 2*n) AND the C900
+# boot ROM's own PSA at 0x0000-0x0037, interleave-verified: every
+# entry has a reserved word at +0, FCW at +2, PC long at +4].
+PSA_RST = 0x00
+PSA_EPU = 0x08
+PSA_TRAP = 0x10           # privileged AND reserved instruction trap
+PSA_SYSCALL = 0x18
+PSA_SEGTRAP = 0x20
+PSA_NMI = 0x28
+PSA_NVI = 0x30
+PSA_VI = 0x38
 
 
 class MachineError(Exception):
@@ -139,6 +153,11 @@ class Z8001Native:
         self.nspoff = 0
         self.halt = False
         self.trap_req = 0
+        self.trap_tag = 0          # 3rd pushed word: ack data (segment trap)
+        self.trap_op_word = 0      # 3rd pushed word: opcode (internal traps)
+        self.last_trap = 0         # last delivered trap type (0 = none)
+        self.mem_xlate = None      # board hook: (addr, is_fetch, is_write)
+                                   # -> (phys, suppress); None = direct
         self.io_read_b = lambda mode, addr: 0
         self.io_read_w = lambda mode, addr: 0
         self.io_write_b = lambda mode, addr, val: None
@@ -203,24 +222,44 @@ class Z8001Native:
             return ((a & 0xFFFF) | (self.pc & 0x7F0000)) & 0x7FFFFF
         return a
 
+    def _xlate(self, addr, is_fetch, is_write):
+        """One CPU memory cycle through the board hook (Z8010 in path).
+
+        Returns (physical, suppress). Logical address = the segmented
+        (seg<<16)|off address (non-segmented accesses already carry the
+        PC's segment from _adj, matching the Z8001's implicit-segment
+        rule) [C pinned]. Suppress semantics [S docs/06]: a suppressed
+        write must not reach memory; a suppressed read returns the
+        open-bus value (pinned 0 here, [TBD 3e] vs 0xFF).
+        """
+        if self.mem_xlate is None:
+            return addr, False
+        return self.mem_xlate(addr, is_fetch, is_write)
+
     def rd_b(self, addr):
-        return self.mem[self._adj(addr)]
+        a, sup = self._xlate(self._adj(addr), False, False)
+        return 0 if sup else self.mem[a]
 
     def rd_w(self, addr):
-        a = self._adj(addr) & 0x7FFFFE
-        return (self.mem[a] << 8) | self.mem[a + 1]
+        a, sup = self._xlate(self._adj(addr), False, False)
+        a &= 0x7FFFFE
+        return 0 if sup else (self.mem[a] << 8) | self.mem[a + 1]
 
     def rd_l(self, addr):
         return (self.rd_w(addr) << 16) | self.rd_w(self.addr_add(addr, 2))
 
     def wr_b(self, addr, v):
-        self.mem[self._adj(addr)] = v & 0xFF
+        a, sup = self._xlate(self._adj(addr), False, True)
+        if not sup:
+            self.mem[a] = v & 0xFF
 
     def wr_w(self, addr, v):
-        a = self._adj(addr) & 0x7FFFFE
+        a, sup = self._xlate(self._adj(addr), False, True)
         v &= 0xFFFF
-        self.mem[a] = v >> 8
-        self.mem[a + 1] = v & 0xFF
+        if not sup:
+            a &= 0x7FFFFE
+            self.mem[a] = v >> 8
+            self.mem[a + 1] = v & 0xFF
 
     def wr_l(self, addr, v):
         self.wr_w(addr, (v >> 16) & 0xFFFF)
@@ -272,8 +311,8 @@ class Z8001Native:
             self.pc = (self.pc + n) & 0x7FFFFF
 
     def fetch_w(self):
-        a = self.pc & 0x7FFFFF
-        w = (self.mem[a] << 8) | self.mem[a + 1]
+        a, sup = self._xlate(self.pc & 0x7FFFFF, True, False)
+        w = 0 if sup else ((self.mem[a] << 8) | self.mem[a + 1])
         self._advance(2)
         return w
 
@@ -482,16 +521,51 @@ class Z8001Native:
             self.nspseg = t
         self.fcw = fcw
 
-    def field_trap(self):
-        """Architectural trap: push FCW + PC on system stack, load from PSA."""
-        self.pushw(self.fcw)
+    def psa_base(self):
+        """PSA base linear address [S: MAME PSA_ADDR, Z8001]."""
+        return ((self.psapseg & 0x7F) << 16) | (self.psapoff & 0xFF00)
+
+    def _deliver_trap(self):
+        """Architectural trap cycle [S: MAME z8000.cpp Interrupt(), BSD-3,
+        corroborated by the C900 boot ROM's own PSA at 0x0-0x37]:
+          1. switch FCW to old|SN|SEG (segmented system mode)
+          2. push old PC (segmented long), old FCW, then a third word
+             (faulting opcode word for internal traps; the segment-trap
+             acknowledge data for segment traps)
+          3. load new FCW/PC from the PSA vector entry (FCW at +2,
+             PC long at +4)
+        """
+        t = self.trap_req
+        vec = {TRAP_RESERVED: PSA_TRAP,      # [S MAME: invalid opcodes set
+                                              # the same Z8000_TRAP request]
+               TRAP_PRIVILEGED: PSA_TRAP,
+               TRAP_SYSCALL: PSA_SYSCALL,
+               TRAP_BREAKPOINT: PSA_EPU,    # [C: 0x36 is EPU-escape family]
+               TRAP_EPU: PSA_EPU,
+               TRAP_SEGMENT: PSA_SEGTRAP}[t]
+        third = self.trap_tag if t == TRAP_SEGMENT else self.trap_op_word
+        old_fcw = self.fcw
+        self.change_fcw(old_fcw | F_SN | F_SEG)
         self.push_pc()
-        psa = ((self.psapseg & 0x7F) << 16) | (self.psapoff & 0xFF00)
-        new_fcw = self.rd_w(psa)
-        new_pc = self.rd_l(self.addr_add(psa, 2))
+        self.pushw(old_fcw)
+        self.pushw(third)
+        entry = (self.psa_base() + vec) & 0x7FFFFF
+        new_fcw = self.rd_w(self.addr_add(entry, 2))
+        new_pc = self.rd_l(self.addr_add(entry, 4))
         self.change_fcw(new_fcw)
         self.set_pc_long(new_pc)
         self.trap_req = 0
+        self.trap_tag = 0
+        self.trap_op_word = 0
+        self.last_trap = t
+
+    def request_segment_trap(self, ack_word):
+        """Machine layer: Z8010 raised STB; ack_word is the data the MMU
+        drives during the acknowledge cycle (mode-register identity,
+        pinned [C]); delivered as the third pushed word [S MAME]."""
+        if not self.trap_req:
+            self.trap_req = TRAP_SEGMENT
+            self.trap_tag = ack_word & 0xFFFF
 
     def _priv(self):
         if not self.sys_mode():
@@ -503,14 +577,21 @@ class Z8001Native:
 
     def reset(self):
         self.regs = [0] * 16
-        self.change_fcw(self.rd_w(0))
+        # reset vectoring [S: MAME z8001 reset + the C900 ROM PSA: FCW at
+        # word 2 (0xC000 in the real ROM), PC long at 4; word 0 reserved]
+        self.change_fcw(self.rd_w(2))
         self.set_pc_long(self.rd_l(4))
         self.halt = False
         self.trap_req = 0
+        self.trap_tag = 0
+        self.trap_op_word = 0
+        self.last_trap = 0
 
     def step(self):
         if self.halt:
             return 0
+        if self.trap_req:
+            self._deliver_trap()      # at the instruction boundary [S MAME]
         self.step_count += 1
         start = self.pc
         op = self.fetch_w()
@@ -518,6 +599,7 @@ class Z8001Native:
         if entry is None:
             self.pc = start
             self.trap_req = TRAP_RESERVED
+            self.trap_op_word = op
             return 1
         mnem, form = entry
         try:
@@ -529,6 +611,8 @@ class Z8001Native:
         fn(self, op, form)
         if self.trap_req == TRAP_PRIVILEGED:
             self.pc = start  # privileged trap PC = instruction start
+        if self.trap_req and self.trap_req != TRAP_SEGMENT:
+            self.trap_op_word = op   # 3rd pushed word [S MAME]
         return 1
 
     def run(self, n):
@@ -1271,7 +1355,8 @@ def i_pop(c, op, f):
     if 'addr' in f.trailing:
         addr = c.fetch_addr()
         if d and d[1]:
-            addr = c.addr_add(addr, c.rw(c.nib(words, d[0])))
+            addr = c.addr_add(addr, c.rw(c.nib(words, d[0]))
+)
         c.wr_w(addr, val)
     elif d and d[1]:
         # Z17_ssN0_ddN0 pop @rd,@rs: MAME WRIR_W(dst, POPW(src))
@@ -2414,3 +2499,4 @@ for _mnem, _in, _sz, _sp, _dn in (
     _I(_mnem)(eval(  # noqa: S307  (closed, trusted namespace)
         'lambda c, op, f: _block_io(c, op, f, %r, %r, %r, %r)'
         % (_in, _sz, _sp, _dn)))
+
