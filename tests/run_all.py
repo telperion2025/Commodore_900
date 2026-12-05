@@ -24,6 +24,7 @@ SUITES = [
     ('cio', 'test_cio_keyboard.py'),
     ('crtc', 'test_crtc6545.py'),
     ('video', 'test_video_lores.py'),
+    ('hires', 'test_video_hires.py'),
     ('trap-ack', 'test_trap_ack.py'),
     ('cli', 'test_cli.py'),
 ]

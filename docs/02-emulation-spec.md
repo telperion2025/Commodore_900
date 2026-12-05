@@ -81,7 +81,7 @@ Key decisions:
 | 1 | Z8001 core passes instruction test suite | Tier 1 CPU |
 | 2 | Z8010 MMU + system/normal mode translation correct | Protected modes work |
 | 3 | ROMs boot to diagnostic output | Tier 1 machine (3a memory map + 3b MMU wiring + 3c board skeleton + 3d trap-ack + **3e first output, DONE 2026-12-05** — the real boot ROM prints its banner, `Memory test: 1024K OK` and the CIO1 register-test line on the SCC console and halts in the getchar keyboard-wait; root causes fixed: LDM store form, mbit family, block-family semantics re-pinned to Michal Pleban's emulator, presence-aware memory with open-bus 0xFF, single Z8010 at port-lows 0xFC/0xF8 → docs/06 §9-10, docs/07 §11; **3f-prep DONE 2026-12-05, commit 22254be: 100% instruction coverage** — ZB8 translate family, EPU extended-instruction escapes (architectural EPU trap, pushed PC = second word), BPT vector pinned to the TRAP PSA entry [S: MAME Z36_0000_0000]; suites 445 checks all green, 8 suites (conformance 129, edge 106, mmu 75, mmu-wiring 27, block-io 19, board 26, trap-ack 60, cli 3 — the cli suite added in the 2026-12-06 review pass; on a fresh clone without the uncommitted EPROMs, 442 pass and 3 real-ROM checks skip); **2026-12-06 review debt closed**: differential oracle reproducible from a fresh clone (vendored `z8000tbl.hxx` + `tools/gen_tables.py`, `--check` and `--fuzz 500 --known-ok` in CI), multibus privilege bug found by the restored oracle and fixed with regression test — suites then 451 checks (edge 112); **3f-1/2/3 DONE 2026-12-06**: Z8036 CIO Tier 1 (zero-read contract, keyboard channel, getchar round-trip), Z80C30 SCC Tier 2 (direct register decode, RR0 0x04, WR2/RR2 vector readback), new cio suite — 489 checks, 9 suites (conformance 129, edge 112, mmu 75, mmu-wiring 27, block-io 19, board 26, cio 38, trap-ack 60, cli 3; on a fresh clone 3 real-ROM checks skip); **remaining: 3f-4 monitor menu visibility (video-gated, needs milestone 4)**, then the Coherent boot path) |
-| 4 | 6545-1 console renders H-19-style output | Server console interactive |
+| 4 | 6545-1 console renders H-19-style output | **4a/4b/4c DONE 2026-12-05** — CRTC register model, console card wiring (config='lores') and the hi-res bitmap console (config='hires'): putchar's glyph driver renders the monitor into 1024x800 bitmap VRAM at 0x3E0000 and typed keys echo on screen; server-console interactivity to come with the disk-boot milestone |
 | 5 | Coherent boots to shell | **Project success gate** |
 | 6 | 8563 lo-res graphics + hi-res 1024x800 Tier 1 model | Workstation config |
 | 7 | Server config: serial terminals + HDD image (WD1003 polling model) | Full machine |
@@ -165,9 +165,39 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
   window, which stays zeroed; docs/07 §3 corrected); hi-res
   bitmap VRAM at 0x3E0000, 128-byte scanlines, text rows in
   14-line boxes at +0x1200 + n*0x1000 [hi-res render TBD 4c].
-- 4c. H-19 terminal behaviours from the recovered kernel driver
-  (cursor, scroll, attributes). *Gate: interactive console echoes
-  keystrokes.*
+- 4c. H-19/monitor console: the interactive keystroke loop.
+  **DONE** (2026-12-05): the hi-res video card is modelled and the
+  monitor's glyph console renders into it — the 4c gate met (typed
+  keys echo visibly on screen). The root-cause hunt established
+  that the monitor menu does NOT go through the lo-res text
+  driver: monitor entry writes console-mode bytes (1:0x17ff ←
+  probe result, 1:0x1800) and putchar (0x0fc2) dispatches on the
+  mode byte to one of three drivers — 0x20cc glyph console
+  ("HiResPutChar"), 0x420c lo-res text, 0x0bc8 serial. On the
+  lo-res config the glyph console writes garbage into RAM
+  (invisible): its cursor long at 1:0x614 is built at ROM 0x148
+  from a byte-shuffled NSPSEG (parked normal-mode stack segment
+  0x020d → cursor (0x0002,0x000d)) — genuine ROM behaviour, not
+  a CPU bug. 4c is therefore the HI-RES card: `c900/video/
+  hires.py` (HiResConsole) — 0x19000 bytes of 1024x800 1bpp
+  bitmap VRAM at physical 0x3E0000 (the FIRST video probe
+  segment; presence makes the probe succeed, NSPOFF=1, and the
+  ROM programs MMU descriptors 0x3A/0x3B to bases 0x3E00/0x3F00);
+  chargen extraction from ROM 0x45FE (66-byte records, word 4 =
+  (code << 8) | 0x0010, pixel words 9..30) and the renderer:
+  128-byte scanlines, text rows at window offset 0x1200 + n*0x1000
+  (22-scanline glyph boxes, 32-scanline pitch), 64 columns of
+  2-byte cells, 24 rows; a glyph render writes the record's pixel
+  words 9..30 to the cell's scanlines 0..21 verbatim, so text()
+  decodes by strict template match. `make_machine(config=
+  'hires')`. *Gate met: real-ROM boot on the hires config renders
+  the full diagnostics screen from the bitmap and a pressed 'a'
+  (raw scan code 0x1E via board.keyboard.press) echoes at row 6
+  (tests/test_video_hires.py, 44 checks). The boot lands in the
+  CIO1 register-test FAILURE handler ("Manual boot required — hit
+  any key twice") because the Tier-1 CIO zero-read model fails
+  the write/read-back test — known Tier-1 limitation [TBD 3f-4
+  revisit].*
 
 **Milestone 5 — Coherent to shell (the success gate)**
 
@@ -216,5 +246,5 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
 - github.com/bsdphk/PyReveng3 (FDC RE)
 - bitsavers Z8000 CPU Technical Manual (Mar81)
 
-*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console). v1.6.1 (4a): the 6545-1 CRTC register model landed (c900/video/crtc6545.py + tests/test_crtc6545.py); docs/07's HD6845_PARAMS entry count corrected to 16.* v1.7 (4b): console card wired — CRTC ports 0x0410/0x0412/0x0418 into the 4a model, character VRAM region at physical 0x370000 (empirically re-pinned; the 0x3A window is unused by the boot console), make_machine(config='lores'), screen renderer; gate met (banner renders from video RAM).*
+*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console). v1.6.1 (4a): the 6545-1 CRTC register model landed (c900/video/crtc6545.py + tests/test_crtc6545.py); docs/07's HD6845_PARAMS entry count corrected to 16.* v1.7 (4b): console card wired — CRTC ports 0x0410/0x0412/0x0418 into the 4a model, character VRAM region at physical 0x370000 (empirically re-pinned; the 0x3A window is unused by the boot console), make_machine(config='lores'), screen renderer; gate met (banner renders from video RAM).* v1.8 (4c): the hi-res video card landed — bitmap VRAM at physical 0x3E0000 (0x19000 bytes, 1024x800 1bpp), chargen extraction (ROM 0x45FE, 66-byte records, word 4 = (code << 8) | 0x0010, pixel words 9..30), template-match renderer (64x24, rows at +0x1200 + n*0x1000, 128-byte scanlines), make_machine(config='hires'); putchar's three-driver dispatch pinned (0x20cc glyph / 0x420c lo-res / 0x0bc8 serial); the glyph console's 1:0x614 cursor is byte-shuffled NSPSEG — genuine ROM behaviour; gate met (typed 'a' echoes on screen).*
 

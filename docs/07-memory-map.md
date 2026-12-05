@@ -111,6 +111,16 @@ MMU descriptor values written by `MMU_Video_Setup` (0x0d1c) [C]:
 > row 2. The hi-res card's bitmap VRAM is at physical 0x3E0000:
 > scanlines are 128 bytes (1024 px), text rows are stamped by
 > HiResPutChar into 14-line boxes at VRAM +0x1200 + n*0x1000.
+>
+> **4c refinement (boot traces on the hires config):** on the
+> hi-res card the 0x3A/0x3B windows ARE used — the ROM programs
+> MMU descriptors 0x3A → base 0x3E00 (phys 0x3E0000) and 0x3B →
+> base 0x3F00; the glyph console scrolls the 0x3A00:0x0000+0x8000
+> and 0x3B00:0x0000+0x4800 windows, which sum to exactly 0x19000
+> bytes = 1024x800 1bpp. Text rows are 22-scanline glyph boxes at
+> window offset 0x1200 + n*0x1000 (32-scanline pitch — "14-line
+> boxes" above was the lo-res observation), 64 columns of 2-byte
+> cells, 24 rows. Full layout and chargen format in §12.
 
 Hi-res VRAM is also probed by the RAM check with separate error paths
 (hires_ram_error, serial_ram_error), implying 128 KB dedicated VRAM
@@ -348,8 +358,64 @@ the console-mode byte at 1:0x17ff, set during boot, to HiResPutChar
 serial console via puts 0x0900 → 0x0db4) [C: dispatch trace], so
 making the menu observable needs the milestone-4 video model;
 interrupt-driven SCC receive, channel-B RS-232, disk boot.
+Monitor-menu visibility landed in 4c (§12).
 
-*Compiled 2026-12-05; updated milestones 3c, 3d, 3e, 3f. Sources: bsdphk/PyReveng3
+## 12. Milestone 4c — the hi-res glyph console (DONE 2026-12-05)
+
+The 3f dispatch trace above is completed by the 4c root-cause
+hunt [C — instruction traces on the emulated board]:
+
+- **Console-mode dispatch.** Monitor entry (ROM 0x3c3e area)
+  writes the console-mode byte at 1:0x17ff and flag 1:0x1800 with
+  the probe result. putchar (0x0fc2) dispatches on the mode byte
+  to one of three drivers: **0x20cc** glyph console
+  ("HiResPutChar", the hi-res bitmap path), **0x420c** lo-res
+  text, **0x0bc8** serial.
+- **The glyph console is the HI-RES bitmap console.** It renders
+  every character as pixels from the chargen at ROM 0x45FE
+  through MMU logical segments 0x3A/0x3B, CPLs its cursor long
+  against home 0x3A000000, and scrolls the 0x3A00:0x0000+0x8000 +
+  0x3B00:0x0000+0x4800 windows — exactly the 0x19000-byte
+  1024x800 1bpp bitmap (§3).
+- **The 1:0x614 cursor long is genuine ROM behaviour, not a CPU
+  bug.** The ONLY store before putchars is LDL 1:0x614, RR2 at
+  ROM 0x158, where RR2 is built at 0x148-0x14e from LDCTL r3,
+  ctl6 (NSPSEG): CLRB rb2; LDB rb10,rb3; CLRB rb3 — a byte
+  shuffle that can never produce the 0x3A00 home form. With the
+  parked normal-mode stack segment 0x020d (NSPSEG at that point;
+  the memtest loop writes NSPSEG ← r13 at 0x0fb2 and FCW mode
+  switches park r14/r15), the cursor lands at (0x0002, 0x000d)
+  and glyph writes go to invisible RAM. On the lo-res config the
+  monitor menu is therefore invisible by construction; on the
+  hi-res config NSPSEG is likewise non-0x3A00, but the bitmap
+  VRAM attachment makes the glyph driver's own writes visible.
+- **Chargen format [C: byte-level correlation of the echoed 'a'
+  with its record]:** 66-byte records (33 words); word 4 =
+  (char code << 8) | 0x0010; pixel words 9..30 (22 rows) are what
+  a glyph render copies to the cell's scanlines 0..21 verbatim.
+- **Bitmap layout [C — strict template matching decodes real
+  boot screens exactly]:** 128-byte scanlines; text rows at
+  window offset 0x1200 + n*0x1000; 64 columns x 2-byte cells;
+  24 rows in the window. Screen after boot on the hires config:
+  banner / "Memory test: 1024K OK" / "CIO1 (U78) register test:" /
+  "Bad register detected in CIO1 (U78)" / port report /
+  "Manual boot required - hit any key twice when ready." — the
+  Tier-1 CIO zero-read model fails the register write/read-back
+  test, so the boot waits in the failure handler [TBD 3f-4
+  revisit].
+- **Keyboard:** getchar (0x3f1e) polls CIO1 port 0x11 bit 1 and
+  reads data port 0x1B (mask 0x7F) as RAW SCAN CODES, translated
+  via ROM tables 0x76a8/0x770c/0x77d4 (0x1E → 'a', 0x1C → CR);
+  the emulator's `board.keyboard.press(chr(0x1E))` therefore
+  feeds the scan code, not ASCII.
+
+Implementation: `c900/video/hires.py` (HiResConsole: VRAM window,
+chargen extraction, template-match text() renderer);
+`make_machine(config='hires')`. Gate met: a pressed 'a' echoes at
+row 6 next to the prompt cursor glyph (tests/test_video_hires.py,
+44 checks).
+
+*Compiled 2026-12-05; updated milestones 3c, 3d, 3e, 3f, 4c. Sources: bsdphk/PyReveng3
 examples/CBM900 (PHK RE, BSD-2-Clause); MichalPleban/commodore-900-emulator
 (MIT, behavioural reference); datamuseum.dk wiki Commodore/
 CBM900 (DDHF); boot ROM disassembly run locally. Confidence marks per

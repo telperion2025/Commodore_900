@@ -32,6 +32,18 @@ def make_machine(config="server", ram_kb=1024, boot_roms=None):
     ``board.video.text()`` renders the screen from VRAM, geometry
     from the CRTC register file).
 
+    config "hires" (milestone 4c): the hi-resolution video card is
+    present — 0x19000 bytes (1024x800 1bpp) of bitmap VRAM at
+    physical 0x3E0000 [C — attaching the window makes the boot
+    ROM's FIRST video probe (segment 0x3E) succeed, NSPOFF=1, and
+    the ROM programs MMU descriptors 0x3A/0x3B to bases 0x3E00/
+    0x3F00; the monitor's glyph console ("HiResPutChar", ROM
+    0x20cc) renders 66-byte chargen records from ROM 0x45FE into
+    the bitmap, 64 columns x 24 rows]. The returned board exposes
+    ``board.video`` (the HiResConsole: ``board.video.text()``
+    decodes the screen by chargen-template match — the 4c gate:
+    typed keys echo visibly on screen).
+
     ram_kb defaults to 1024: real machines have 1 MB [S: Michal
     Pleban's emulator src/bus.c RAM1M], and the boot ROM's chktop
     complement check requires more than 8 populated segments, so a
@@ -78,12 +90,27 @@ def make_machine(config="server", ram_kb=1024, boot_roms=None):
     # boot ROM's 0x37 probe succeed (NSPOFF=2) — attaching it on the
     # bare server config would falsely answer the video probe (the
     # pre-3e lesson in reverse).
-    from c900.video.lores import LoresConsole, LORES_REG_PORT, \
-        LORES_STROBE_PORT, VRAM_BASE, VRAM_SIZE
+    boot_roms = tuple(boot_roms) if boot_roms else ()
+    rom_image = None
+    if boot_roms:
+        from c900.loader import interleave_boot_roms
+        rom_image = interleave_boot_roms(*boot_roms)
     board.video = None
     if config == "lores":
+        from c900.video.lores import LoresConsole, LORES_REG_PORT, \
+            LORES_STROBE_PORT, VRAM_BASE, VRAM_SIZE
         video = LoresConsole()
         board.attach(LORES_REG_PORT, LORES_STROBE_PORT, video)
+        board.attach_memory(VRAM_BASE, VRAM_BASE + VRAM_SIZE, video.vram)
+        board.video = video
+    elif config == "hires":
+        # hi-res card (milestone 4c): 1024x800 1bpp bitmap VRAM at
+        # physical 0x3E0000 [C — probe segment 0x3E answers FIRST,
+        # NSPOFF=1; the ROM programs MMU 0x3A/0x3B over the window].
+        # As with lo-res, the VRAM presence is what makes the probe
+        # succeed — never attach it on the bare server config.
+        from c900.video.hires import HiResConsole, VRAM_BASE, VRAM_SIZE
+        video = HiResConsole(rom_image=rom_image)
         board.attach_memory(VRAM_BASE, VRAM_BASE + VRAM_SIZE, video.vram)
         board.video = video
     # floppy ports are not yet source-pinned [TBD disk milestone]: not attached
@@ -92,8 +119,6 @@ def make_machine(config="server", ram_kb=1024, boot_roms=None):
     mmu = Z8010()
     board.attach_mmu(mmu, 0xFC, name='MMU_U2')
     board.attach_mmu(mmu, 0xF8, name='MMU_U2')
-    if boot_roms:
-        from c900.loader import interleave_boot_roms
-        image = interleave_boot_roms(*boot_roms)
-        board.reset(rom_image=image, ram_kb=ram_kb)
+    if rom_image is not None:
+        board.reset(rom_image=rom_image, ram_kb=ram_kb)
     return cpu, bus, board
