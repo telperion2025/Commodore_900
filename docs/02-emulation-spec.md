@@ -80,7 +80,7 @@ Key decisions:
 | 0 | Asset collection: ROMs, Coherent disks, kernel source inventory, memory map reconstruction | Asset register entry |
 | 1 | Z8001 core passes instruction test suite | Tier 1 CPU |
 | 2 | Z8010 MMU + system/normal mode translation correct | Protected modes work |
-| 3 | ROMs boot to diagnostic output | Tier 1 machine |
+| 3 | ROMs boot to diagnostic output | Tier 1 machine (3a memory map done 2026-12-05 → docs/07; MMU wiring + board skeleton + trap-ack + first output remain) |
 | 4 | 6545-1 console renders H-19-style output | Server console interactive |
 | 5 | Coherent boots to shell | **Project success gate** |
 | 6 | 8563 lo-res graphics + hi-res 1024x800 Tier 1 model | Workstation config |
@@ -91,11 +91,11 @@ Key decisions:
 
 | ID | Question | Resolution path |
 |---|---|---|
-| Q1 | Exact memory map and I/O port assignments | datamuseum.dk ROM RE + Hughes 1985 hardware spec + recovered kernel source |
+| Q1 | Exact memory map and I/O port assignments | **Largely resolved 2026-12-05, milestone 3a — see docs/07-memory-map.md** (PHK PyReveng3 RE + boot ROM disassembly); remaining TBDs tracked there |
 | Q2 | Actual prototype clock rate (6 vs 10 MHz) | surviving hardware notes |
 | Q3 | Floppy controller register interface | PyReveng3 CBM900 example |
 | Q4 | Hi-res blitter chipset and register interface | board-level RE; Tier 1 approximation may be permanent |
-| Q5 | 8563 vs 6545-1 across configs (lo-res vs server boot disks) | compare boot disk variants |
+| Q5 | 8563 vs 6545-1 across configs (lo-res vs server boot disks) | boot ROM detects hi-res (0x3E probe) / lo-res (0x37 probe) / serial at reset; VDC 8563 ports 0x0410/12/18 pinned (docs/07); disk variants confirm |
 | Q6 | APU presence in shipped prototypes; Coherent usage | software archaeology |
 | Q7 | Server serial mux hardware (UART type, port count) | brochures, datamuseum.dk |
 

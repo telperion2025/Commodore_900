@@ -1,0 +1,193 @@
+# 07 — C900 Memory Map and I/O Ports (Milestone 3a)
+
+**Scope:** memory map and I/O port assignments reconstructed from the C900
+boot ROMs, per milestone 3a of docs/02.
+
+**Arbiters, in precedence order (all facts below are [S] against these
+unless marked [C]):**
+
+1. **PHK's PyReveng3 reverse-engineering of the actual boot EPROMs**
+   (github.com/bsdphk/PyReveng3, `examples/CBM900/`, BSD-2-Clause; the
+   annotated `example_boot.py` label table and MMU port symbol maps).
+   PHK's labels are a disassembly of the real ROMs, so they outrank any
+   datasheet inference. Credited per line below.
+2. **The boot ROM disassembly itself** (generated in this project by
+   running PHK's `example_boot.py` against the ROM binaries in
+   `assets/roms/`; instruction listing in refs, not committed).
+3. **datamuseum.dk CBM900 wiki** (Poul-Henning Kamp / DDHF) — board
+   architecture facts: Z8001/Z8010 plain architecture, MOS8716 DMA
+   bridge chip, MOS6508+MOS8723 floppy controller, WD1003+8049 HDD
+   controller.
+
+## 1. ROM images (asset register)
+
+Fetched from PHK's PyReveng3 `examples/CBM900/` (his dumps of the
+datamuseum.dk machine's EPROMs), committed under `assets/roms/`
+(abandonware policy per .gitignore):
+
+| File | Size | MD5 | Role |
+|---|---|---|---|
+| EPROM_C_900_boot-L_V_1.0.bin | 16384 | 3b012295da0f72be7b6eb4c2a28c80e4 | boot ROM, low byte, v1.0 |
+| EPROM_C_900_boot-H_V_1.0.bin | 16384 | 372820dbc2e5dca437599febae482807 | boot ROM, high byte, v1.0 |
+| EPROM_C900KBD_R2_3_29_05_84.bin | 2048 | a0d2553bd8173a4c4f88f79e496e6574 | keyboard controller (6500-class) |
+| EPROM_380217-01_R.B_PC_CHAR._U2.bin | 4096 | 700d19c669c505a6bd65c6189f8656c5 | character generator ROM (U2) |
+| EPROM_Z8000_Fl.Cont._S41_6-20-85.bin | 8192 | e54e6569be1df6adca4cde9d574a98c0 | floppy controller (MOS6508 + 8723) |
+| MCU_WDC_U10.bin | 2048 | c4ce1a0cd0dfb0eec249d973c3d77311 | HDD controller MCU (Intel 8049) |
+
+The two boot EPROMs are the even/odd byte pair of one 16-bit image;
+PHK's `mem.Stackup` interleaves them [S].
+
+## 2. Physical/segmented memory map at reset
+
+From PHK's `example_boot.py` memory mapping and the reset path [S]:
+
+| Linear address | Contents | Evidence |
+|---|---|---|
+| 0x00000000–0x000067FF | Boot ROM (26 KB interleaved image) | PHK `cx.m.map(m0, 0x00000000, 0x00006800)` |
+| 0x00007816–0x0000FFFF | RAM (rest of segment 0 above ROM) | PHK `cx.m.map(m0, 0x00007816, 0x00010000, 0x00007816)` |
+| 0x01000000+ (seg 1) | RAM: config flags, buffers, stacks; mapped by MMU descriptor table | PHK: `0x6800–0x7816 mapped to segment 0x1:0x0`; ROM `TESTB 0x1:0x4/5/6` flags |
+
+Known segment-1 variables pinned by PHK's comments [S]:
+
+| Address | Symbol |
+|---|---|
+| 0x01000614 | screen_ptr |
+| 0x01001562 | input_buffer |
+| 0x010017FF | is_hires |
+| 0x01001800 | is_lores |
+
+Segment-1 flag byte at 0x1:0x4–0x6 (TESTB in ResetHandler): video type
+result, boot flag, etc. — exact bit assignment [TBD until 3e traces it].
+
+RAM sizing: `RAM_check` walks segments from 0x8:0x0000 upward
+(0x5555/0xAAAA pattern + LDIR copy) until memory fails; NSPSEG is then
+set to the top segment, so main RAM is addressed by segment number
+from 8 up, one segment per 64 KB [C, from disassembly 0x0db8–0x0f70].
+Minimum 512 KB = segments 8–15, consistent with docs/02.
+
+## 3. Video memory windows (MMU-mapped)
+
+The boot ROM detects the video configuration by probing unmapped
+segment addresses for RAM presence [C, disassembly 0x0ccc–0x0d16]:
+
+| Probe | Result |
+|---|---|
+| 0x03E:0x0000 writable+readable | hi-res card present → NSPOFF=1 |
+| 0x037:0x0000 writable | lo-res card present → NSPOFF=2 |
+| neither | serial console only → NSPOFF=0 |
+
+MMU descriptor values written by `MMU_Video_Setup` (0x0d1c) [C]:
+
+- hi-res: `LDL RR0,#0x3E00FF00` → segment window descriptor with base
+  0x3E00, then descriptors for segment 0x3A are also loaded.
+- lo-res: `LDL RR0,#0x3A000000` → VRAM window at 0x3A:0x0000;
+  `lores_setup` fills 0x720 words at 0x3A:0x0000 then LDIR-copies
+  0x7D0 words (clearing VRAM through the window).
+
+Hi-res VRAM is also probed by the RAM check with separate error paths
+(hires_ram_error, serial_ram_error), implying 128 KB dedicated VRAM
+in a segment window beyond the main RAM segments [C].
+
+## 4. Z8010 MMU board wiring (milestone 3b input — RESOLVED)
+
+**The C900 selects its Z8010 MMU via Special I/O (SIN/SOUT) port
+addresses whose low byte is 0xFC (primary MMU) or 0xF8 (second MMU);
+the high byte of the 16-bit SIO port is the Z8010 command.** [S: PHK's
+`z8010_mmu()` symbol map in pyreveng cpu/z8000.py, confirmed by ROM
+usage]
+
+Encoding: SIO port = (command << 8) | 0xFC. Commands match the Z8010
+Product Specification numbering used in c900/mmu/z8010.py [S]:
+
+| SIO port (high|low) | MMU command | Our model's cmd |
+|---|---|---|
+| 0x00FC | MODE register | 0x00 |
+| 0x01FC | Segment Address Register | 0x01 |
+| 0x08FC | Base (BAH/BAL by DSC) | 0x08 |
+| 0x0BFC | Descriptor | 0x0B |
+| 0x0FFC | Descriptor auto-increment | 0x0F |
+| 0x20FC | Descriptor Select Counter | 0x20 |
+
+The ROM's `SetMMU(seg, base1, base2)` helper (0x023a) writes: SAR
+(0x01FC), then six descriptor bytes through 0x0FFC — two 3-byte
+descriptor field groups (base/limit/attr pairs for descriptors seg
+and seg+1) [C, disassembly 0x023a–0x0272].
+
+A second MMU at port low byte 0xF8 exists: the ROM writes
+`DESCRIPTOR++` (0x0FF8) four times in the "MMU (U2) test" diagnostic
+routine [S]. Role of the second MMU [TBD — candidate: the ROM tests
+both MMUs found on the board; count of Z8010 chips in the C900:
+TBD against schematic package]. The board diagnostic strings name it
+**"MMU (U2)"** [S].
+
+**Emulator wiring decision (3b):** plumb `c900/mmu/z8010.py` into the
+native core's existing Special I/O hooks (`io_read_b/io_write_b`,
+mode=1) as two instances, `mmu_fc` (primary) and `mmu_f8` (second),
+each selected when the SIO port low byte matches. Mode 0 SIO ports
+(N/S flag) must select... [TBD: whether 0xF8 vs 0xFC correspond to
+system vs normal mode, or to two physical chips — resolve in 3e by
+tracing which one the kernel path uses].
+
+## 5. Standard I/O ports (IN/OUT, 16-bit port space)
+
+All from the boot ROM disassembly, [C] = observed in ROM code:
+
+| Port | Direction | Role | Evidence |
+|---|---|---|---|
+| 0x0101 | R | serial status (bit 1 = TX ready) | `INB RL0,0x0101; BITB RL0,#2` poll loops 0x0da8, 0x0f16+ [C] |
+| 0x0111 | W | serial data | `OUTB 0x0111,RLx` [C] |
+| 0x0011 | R/W | keyboard data path (polled in getchar loop) | 0x3f2c/0x3f38 [C]; keyboard EPROM is separate MCU [S datamuseum] |
+| 0x001F | R/W | keyboard/status side channel | 0x3f12/0x3f18/0x3f44 [C] |
+| 0x001D | W | diagnostic hex display / front panel | ram_error writes failing addr nibbles [C] |
+| 0x0051, 0x0057 | W | boot-time init strobes | 0x0c26–0x0c2e [C], role [TBD] |
+| 0x0205 | W | floppy controller command strobe | 0x3f0c [C] |
+| 0x0410 | W | VDC 8563 register select | lores_setup/cursor: reg# to 0x0410 [C] |
+| 0x0412 | W | VDC 8563 data | data to 0x0412 [C] |
+| 0x0418 | W | VDC 8563 update/strobe (0=setup, 0x28=post-char) | 0x422e/0x4272 [C] |
+| 0x0404 | W | hi-res video register | 0x2120 [C], role [TBD] |
+
+Chip designators from the ROM's own register-test strings [S]:
+**CIO1 (U78)**, **CIO2 (U66)** — Z8036 CIOs; **SCC (U74)** — Z8030;
+**MMU (U2)**. The serial console (0x0101/0x0111) is the SCC channel
+per docs/02 §1.5 [C]. The port-test table at ROM 0x01000C26
+(Pstructs >HHH, e.g. (768,307,33280)) is the diagnostic's expected
+read/write/mask triples per tested port — full decode [TBD 3e].
+
+6845-1 CRTC parameter table at ROM 0x434A (HD6845_PARAMS, 18 entries)
+[C — PHK `hd6845_tab`]; the hi-res char generator table at 0x45FE
+(CHARGEN, 8x26 cells, 14 px wide) [C — PHK `chargendata`].
+
+## 6. Interrupt/vector area
+
+Segmented vectors EPU/NVI/VI at 0x0008–0x0030 (VEC0–VEC5) [S — PHK
+`cx.vector()` calls]; the ROM is fetched from 0x0000 at reset
+(reserved-trap and reset handlers at the head of segment 0) [C].
+
+## 7. Bus architecture facts (datamuseum.dk) [S]
+
+- Storage hangs off a **MOS8716** custom DMA bridge chip attached to
+  the Z8000 bus on one side and a 40-pin I/O-bus on the other.
+- Disk operations: CPU lays an 8-byte command block in memory, the
+  controller DMAs the request via the 8716.
+- The HDD controller never raises its completion interrupt; the ROM
+  polls the command block done flag (already modelled as the WD1003
+  polling doctrine in docs/02 §1.4).
+
+## 8. Impact on emulator design
+
+1. `board.py`: ROM 0x0–0x6800, RAM 0x7816–0x10000 in segment 0, RAM
+   segments 8+ per RAM size, MMU-mapped video windows 0x3A/0x3E.
+2. Two Z8010 instances at SIO port-low 0xFC and 0xF8.
+3. VDC 8563 at 0x0410/0x0412/0x0418; SCC serial at 0x0101/0x0111;
+   keyboard path at 0x0011/0x001F; diagnostic port 0x001D.
+4. Video autodetect: probe 0x3E (hi-res), then 0x37 (lo-res), else
+   serial-only — implement as presence callbacks on those segments.
+
+Open items carried to 3b–3e: [TBD] second MMU role, 0x0051/0x0057
+strobes, 0x0404 hi-res register, segment-1 flag-byte bit assignment,
+port-test table decode.
+
+*Compiled 2026-12-05, milestone 3a. Sources: bsdphk/PyReveng3
+examples/CBM900 (PHK RE, BSD-2-Clause); datamuseum.dk wiki Commodore/
+CBM900 (DDHF); boot ROM disassembly run locally. Confidence marks per
+house conventions.*
