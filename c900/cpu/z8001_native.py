@@ -2090,10 +2090,12 @@ def _block_string(c, op, down, repeat, size='w'):
     cc = w2 & 15
     step = 1 if size == 'b' else 2
     sa, da = c.addr_from_reg(src_reg), c.addr_from_reg(dst_reg)
+    # operand order dst - src [S: MAME z8000ops.hxx CPW(RDIR_W(dst),
+    # RDIR_W(src)); Michal Pleban's emulator agrees]
     if size == 'b':
-        c.k_sub(c.rd_b(sa), c.rd_b(da), 0xFF, 8, False)
+        c.k_sub(c.rd_b(da), c.rd_b(sa), 0xFF, 8, False)
     else:
-        c.k_sub(c.rd_w(sa), c.rd_w(da), 0xFFFF, 16, False)
+        c.k_sub(c.rd_w(da), c.rd_w(sa), 0xFFFF, 16, False)
     if c.cc(cc):
         c.fcw |= F_Z
     else:
