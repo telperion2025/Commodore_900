@@ -28,11 +28,64 @@ class Board:
         self.cpu = cpu
         self.bus = bus
         self.ram_kb = 512              # docs/02 §1.2: 512 KB min
+        self.mmus = []                 # (mmu, port_low, name), attach order
+        self.segtrap_log = []           # (mmu_name, ack_word) per delivery
         # wire IO callbacks to bus (width-aware since milestone 3b)
         cpu.io_read_b = lambda mode, addr: bus.read_io(mode, addr)
         cpu.io_read_w = lambda mode, addr: bus.read_io_w(mode, addr)
         cpu.io_write_b = lambda mode, addr, val: bus.write_io(mode, addr, val)
         cpu.io_write_w = lambda mode, addr, val: bus.write_io_w(mode, addr, val)
+        # Z8010 in the CPU memory path (docs/02 §2 key decision):
+        # every memory cycle translates through the primary MMU
+        cpu.mem_xlate = self._xlate
+
+    # ------------------------------------------------- translation path
+
+    def _xlate(self, addr, is_fetch, is_write):
+        """One CPU memory cycle through the primary Z8010.
+
+        The primary MMU (Special I/O port-low 0xFC, first attached)
+        translates CPU cycles [C pinned: the second MMU's role is
+        unresolved [TBD 3e] and it is command-only for now].
+        Suppressed cycles never reach memory (docs/06).
+        """
+        if not self.mmus:
+            return addr, False
+        mmu = self.mmus[0][0]
+        seg, off = (addr >> 16) & 0x7F, addr & 0xFFFF
+        phys, vtr, suppress = mmu.translate(
+            seg, off, ns_normal=not self.cpu.sys_mode(),
+            is_write=is_write, is_fetch_or_rel=is_fetch, is_dma=False)
+        if is_fetch:
+            mmu.note_instruction(seg, off)
+        return phys, suppress
+
+    # -------------------------------------------------- trap-ack (3d)
+
+    def step(self):
+        """One machine step: poll the Z8010s for segment-trap requests,
+        then execute one CPU instruction [S: MAME SEGT_LINE ->
+        Z8000_SEGTRAP; internal traps deliver first inside cpu.step]."""
+        if not self.cpu.trap_req:
+            for mmu, port_low, name in self.mmus:
+                if mmu.segment_trap:
+                    # segment trap acknowledge: the MMU drives its mode
+                    # register (identity M_ID in bits 0-2) on the bus
+                    # [S docs/06 §3; delivery cycle in the core] and
+                    # the request re-arms (VTR keeps the details for
+                    # the handler to read via SIO commands)
+                    ack = mmu.mode & 0xFF
+                    self.cpu.request_segment_trap(ack)
+                    mmu.segment_trap = False
+                    self.segtrap_log.append((name, ack))
+                    break
+        return self.cpu.step()
+
+    def run(self, steps):
+        """Run n machine steps (trap-ack aware)."""
+        for _ in range(steps):
+            if not self.step():
+                break
 
     # -------------------------------------------------------- devices
 
@@ -48,6 +101,7 @@ class Board:
         Both MMUs share one Z8010SioBank registered over the Z8010
         command space; the bank routes on the port's low byte.
         """
+        self.mmus.append((mmu, port_low, name))
         from .mmu.sio import Z8010SioBank
         bank = None
         for (lo, hi), dev in self.bus.devices.items():
@@ -92,3 +146,4 @@ class Board:
         assert RAM_LOW < 0x10000 and ROM_TOP <= RAM_LOW
         self.cpu.reset()
         return self
+

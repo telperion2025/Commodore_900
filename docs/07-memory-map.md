@@ -200,7 +200,8 @@ verified against 7 anchors in PHK's annotated disassembly),
 0x7816, RAM segments 8+, `ram_kb` validated as a 64 multiple in
 64–2048), and `machine.make_machine(boot_roms=(lo,hi))`.
 
-The real boot ROM now resets (FCW 0xE81B, PC 0x38) and executes
+The real boot ROM now resets (PC 0x38; FCW per the 3d fix is the PSA
+word at 2, 0xC000) and executes
 cleanly on the native core: 400k steps reach the `RAM_check` loop
 (0x0dc0–0x0dcc) with zero core errors. Enabling that run required
 implementing the full 16-instruction block-I/O family (ini/inib/
@@ -212,7 +213,25 @@ ROM's 0x3E probe answers and it falsely detects hi-res video;
 presence modelling for the 0x3A/0x3E/0x37 windows is deferred to
 milestone 3e, as is the open-bus value TBD from §2.
 
-*Compiled 2026-12-05; updated milestone 3c. Sources: bsdphk/PyReveng3
+## 10. Milestone 3d — trap vectoring + segment trap acknowledge
+(DONE 2026-12-05)
+
+The ROM head is the Z8001 Program Status Area: 8-byte entries
+(reserved word, FCW, PC long) — RST@0, EPU@8, TRAP@0x10,
+SYSCALL@0x18, SEGTRAP@0x20, NMI@0x28, NVI@0x30 (VI@0x38 is code
+in this ROM). Full details in docs/06 §9. Consequences for the map:
+
+- The true reset FCW is **0xC000** (PSA word 2); 0xE81B at word 0 is
+  the RST entry's reserved word.
+- The trap handlers are the diagnostic pushes at 0x029e (EPU,
+  code 0x000C), 0x02a4 (TRAP, 0x000D), 0x02aa (SYSCALL, 0x0007),
+  0x02b0 (SEGTRAP — begins by resetting the SECOND MMU's VTR via
+  SIO port 0x11F8, then code 0x000B), 0x02ba (NMI), 0x02c0 (NVI).
+- The second MMU (port-low 0xF8) is on the segment-trap path
+  [S — confirm in 3e; docs/06 §8].
+
+*Compiled 2026-12-05; updated milestones 3c, 3d. Sources: bsdphk/PyReveng3
 examples/CBM900 (PHK RE, BSD-2-Clause); datamuseum.dk wiki Commodore/
 CBM900 (DDHF); boot ROM disassembly run locally. Confidence marks per
 house conventions.*
+

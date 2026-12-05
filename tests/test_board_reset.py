@@ -117,10 +117,11 @@ def test_reset_map():
 
 
 def test_synthetic_rom_boot():
-    """A hand-built minimal ROM boots: FCW/PC from 0/4, code runs."""
+    """A hand-built minimal ROM boots: FCW/PC from 2/4, code runs."""
     cpu, board = fresh()
     rom = bytearray(0x100)
-    rom[0:2] = (0xC000).to_bytes(2, 'big')       # FCW: segmented+system
+    rom[0:2] = (0xE81B).to_bytes(2, 'big')       # reserved word
+    rom[2:4] = (0xC000).to_bytes(2, 'big')       # FCW: segmented+system
     # reset PC longword at 4: segment 0, offset 0x20
     rom[4:6] = (0x0000).to_bytes(2, 'big')
     rom[6:8] = (0x0020).to_bytes(2, 'big')
@@ -130,8 +131,7 @@ def test_synthetic_rom_boot():
     rom[0x24:0x28] = bytes([0x21, 0x01, 0xBE, 0xEF])
     rom[0x28:0x2A] = bytes([0xE8, 0x00])
     board.reset(rom_image=bytes(rom))
-    check('reset FCW from word 0', cpu.fcw & 0xC000 == 0xC000,
-          hex(cpu.fcw))
+    check('reset FCW from word 2', cpu.fcw == 0xC000, hex(cpu.fcw))
     check('reset PC from longword at 4', cpu.pc == 0x20, hex(cpu.pc))
     for _ in range(4):
         cpu.step()
@@ -156,7 +156,8 @@ def test_real_rom_gate():
     from c900.machine import make_machine
     cpu, bus, board = make_machine(
         boot_roms=(ROM_LO, ROM_HI))
-    check('reset FCW is the ROM word', cpu.fcw == 0xE81B, hex(cpu.fcw))
+    # FCW comes from PSA word 2 [S: MAME + ROM PSA; word 0 is reserved]
+    check('reset FCW is the ROM PSA word 2', cpu.fcw == 0xC000, hex(cpu.fcw))
     check('reset PC = 0x38', cpu.pc == 0x38, hex(cpu.pc))
     seen = set()
     err = None
@@ -186,3 +187,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+

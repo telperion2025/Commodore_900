@@ -21,6 +21,7 @@ SUITES = [
     ('mmu-wiring', 'test_mmu_wiring.py'),
     ('block-io', 'test_z8001_block_io.py'),
     ('board', 'test_board_reset.py'),
+    ('trap-ack', 'test_trap_ack.py'),
 ]
 
 
@@ -56,3 +57,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
