@@ -1,6 +1,8 @@
 """Machine configuration presets."""
 
-def make_machine(config="server"):
+def make_machine(config="server", ram_kb=512, boot_roms=None):
+    """Build a machine. boot_roms: (path_lo, path_hi) boot EPROM pair;
+    when given, the board is reset with the interleaved ROM image."""
     from c900.cpu.z8001_native import Z8001Native
     from c900.bus import Bus
     from c900.board import Board
@@ -27,4 +29,8 @@ def make_machine(config="server"):
     # Z8010 MMUs at Special I/O port-low 0xFC and 0xF8 [S docs/07 §4]
     board.attach_mmu(Z8010(), 0xFC, name='MMU_U2')
     board.attach_mmu(Z8010(), 0xF8, name='MMU_2')
+    if boot_roms:
+        from c900.loader import interleave_boot_roms
+        image = interleave_boot_roms(*boot_roms)
+        board.reset(rom_image=image, ram_kb=ram_kb)
     return cpu, bus, board

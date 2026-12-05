@@ -80,7 +80,7 @@ Key decisions:
 | 0 | Asset collection: ROMs, Coherent disks, kernel source inventory, memory map reconstruction | Asset register entry |
 | 1 | Z8001 core passes instruction test suite | Tier 1 CPU |
 | 2 | Z8010 MMU + system/normal mode translation correct | Protected modes work |
-| 3 | ROMs boot to diagnostic output | Tier 1 machine (3a memory map done 2026-12-05 → docs/07; MMU wiring + board skeleton + trap-ack + first output remain) |
+| 3 | ROMs boot to diagnostic output | Tier 1 machine (3a memory map + 3b MMU wiring + 3c board skeleton — ROM boots & runs 400k steps to RAM_check, 2026-12-05 → docs/07 §9; 3d trap-ack + 3e first output remain) |
 | 4 | 6545-1 console renders H-19-style output | Server console interactive |
 | 5 | Coherent boots to shell | **Project success gate** |
 | 6 | 8563 lo-res graphics + hi-res 1024x800 Tier 1 model | Workstation config |
@@ -110,4 +110,4 @@ Key decisions:
 - github.com/bsdphk/PyReveng3 (FDC RE)
 - bitsavers Z8000 CPU Technical Manual (Mar81)
 
-*Spec v1.1, 2026-11-28 — original draft 2026-11-28, updated same day with research-dossier findings (Z8010 MMU, 6545-1 console, WD1003 geometry, Coherent licensing).*
+*Spec v1.2, 2026-12-05 — v1.1 2026-11-28 updated with research-dossier findings; milestone table updated at 3a–3c (memory map → docs/07, MMU wiring, board skeleton + ROM boot).*

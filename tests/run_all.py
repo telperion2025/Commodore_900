@@ -19,6 +19,8 @@ SUITES = [
     ('edge', 'test_z8001_edge.py'),
     ('mmu', 'test_z8010_conformance.py'),
     ('mmu-wiring', 'test_mmu_wiring.py'),
+    ('block-io', 'test_z8001_block_io.py'),
+    ('board', 'test_board_reset.py'),
 ]
 
 

@@ -191,7 +191,28 @@ Open items carried to 3b–3e: [TBD] second MMU role, 0x0051/0x0057
 strobes, 0x0404 hi-res register, segment-1 flag-byte bit assignment,
 port-test table decode.
 
-*Compiled 2026-12-05, milestone 3a. Sources: bsdphk/PyReveng3
+## 9. Milestone 3c — board skeleton (DONE 2026-12-05)
+
+Implemented per §8 item 1: `c900/loader.py::interleave_boot_roms`
+(even addresses from the boot-H EPROM dump, odd from boot-L —
+verified against 7 anchors in PHK's annotated disassembly),
+`Board.reset(rom_image, ram_kb)` (ROM window 0x0–0x6800, RAM from
+0x7816, RAM segments 8+, `ram_kb` validated as a 64 multiple in
+64–2048), and `machine.make_machine(boot_roms=(lo,hi))`.
+
+The real boot ROM now resets (FCW 0xE81B, PC 0x38) and executes
+cleanly on the native core: 400k steps reach the `RAM_check` loop
+(0x0dc0–0x0dcc) with zero core errors. Enabling that run required
+implementing the full 16-instruction block-I/O family (ini/inib/
+outi/outib, sin/sout variants, ind/indb/outd/outdb + repeats) in the
+native core, semantics per MAME BSD-3 (credited in source).
+
+Known open item (3e): with the current flat 8MB memory model the
+ROM's 0x3E probe answers and it falsely detects hi-res video;
+presence modelling for the 0x3A/0x3E/0x37 windows is deferred to
+milestone 3e, as is the open-bus value TBD from §2.
+
+*Compiled 2026-12-05; updated milestone 3c. Sources: bsdphk/PyReveng3
 examples/CBM900 (PHK RE, BSD-2-Clause); datamuseum.dk wiki Commodore/
 CBM900 (DDHF); boot ROM disassembly run locally. Confidence marks per
 house conventions.*
