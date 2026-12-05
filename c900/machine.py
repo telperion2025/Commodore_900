@@ -9,9 +9,14 @@ from c900.board import FIRST_RAM_SEG
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def make_machine(config="server", ram_kb=1024, boot_roms=None):
+def make_machine(config="server", ram_kb=1024, boot_roms=None,
+                 hd_image=None, floppy_image=None):
     """Build a machine. boot_roms: (path_lo, path_hi) boot EPROM pair;
     when given, the board is reset with the interleaved ROM image.
+    hd_image / floppy_image: disk image paths for the PDMAC card's
+    hard-disk / floppy drives (milestone 5a); None keeps the shipped
+    default (assets/Coherent.0.7.3.Vol1.Hi.Res.bin for the hard disk
+    when present on disk, no floppy).
 
     config "server": the bare C900 (no video card) — the boot ROM's
     video probes find no responder and diagnostics use the serial
@@ -62,7 +67,9 @@ def make_machine(config="server", ram_kb=1024, boot_roms=None):
     bus = Bus(cpu)
     serial = SccConsole()
     hdc = HardDiskController(
-        os.path.join(_ROOT, "assets/Coherent.0.7.3.Vol1.Hi.Res.bin"))
+        hd_image if hd_image is not None else
+        os.path.join(_ROOT, "assets/Coherent.0.7.3.Vol1.Hi.Res.bin"),
+        floppy_image)
     hdc._cpu = cpu
     board = Board(cpu, bus)   # installs the presence-aware physical memory
     # specific standard-I/O devices first (registration order = dispatch

@@ -190,6 +190,7 @@ All from the boot ROM disassembly, [C] = observed in ROM code:
 | 0x0412 | R/W | console CRTC register data (R12-R17 read back) | data to 0x0412 [C]; ROM writes HD6845_PARAMS R0-R15 verbatim |
 | 0x0418 | W | console card strobe (0=setup, 0x28=post-init) | 0x422e/0x4272 [C], role beyond latching [TBD 4c] |
 | 0x0404 | W | hi-res video register | 0x2120 [C], role [TBD] |
+| 0x0500-0x05FF | W | PDMAC disk doorbell: any nonzero write rings it; hard-disk command block at 0x080000, floppy at +0x10 | ROM disk boot pc 0x232 [C]; [S: Pleban src/bus.c] |
 
 SCC console port block (3e/3f): the hardware decodes the Z80C30
 SCC's registers directly onto the odd ports — register n at
@@ -415,7 +416,47 @@ chargen extraction, template-match text() renderer);
 row 6 next to the prompt cursor glyph (tests/test_video_hires.py,
 44 checks).
 
-*Compiled 2026-12-05; updated milestones 3c, 3d, 3e, 3f, 4c. Sources: bsdphk/PyReveng3
+## 13. Milestone 5a — the PDMAC disk card (DONE 2026-12-06)
+
+The disk-controller card carries BOTH the WD2010 hard-disk MCU and
+the Commodore floppy controller behind one PDMAC doorbell [S:
+Michal Pleban's emulator src/bus.c hdc_process/hdc_doorbell, MIT]:
+
+- **Doorbell:** any nonzero write to ports 0x0500-0x05FF. Both
+  command blocks are always examined (an unarmed one is skipped).
+- **Command blocks:** 16 bytes, SASI-style: [0] opcode, [1]
+  LUN<<5 | LBA bits 16-20, [2] LBA 8-15, [3] LBA 0-7, [4] block
+  count, [5] control, [6..8] 24-bit DMA address, [0x0C] error
+  byte. Armed = 0x0C == 0xFF; completion overwrites it.
+  Hard disk at physical 0x080000 (default), floppy at +0x10.
+- **Statuses:** 0x00 success (non-transfer), 0x80 read/write
+  completed, 0x81 bad opcode, 0x92 drive not ready / out of
+  range. Completion echoes block[1] → +0x0D, block[2] → +0x0E.
+  Opcode 0x0F (hard disk) moves the command block to the DMA
+  address.
+- **Boot-ROM disk-boot trace [C — doorbell dumps on the emulated
+  board]:** after the two-keystroke manual-boot gate (and the
+  ~10M-step delay loop at 0x114e-0x116a), the ROM rings from pc
+  0x232 (pulse: writes 1 then 0): FIRST the floppy READ lba 2 →
+  DMA 0x080400 (completes 0x92 with no floppy), then a hard-disk
+  0x0C command (dma 0x080400), then the hard-disk BOOT BLOCK READ
+  (opcode 0x08, lba 2, 1 sector → DMA 0x080400, completion 0x80).
+  The ROM POLLS the completion byte (consistent with the "no
+  controller interrupts" doctrine, §7) and validates the block:
+  a synthetic pattern is read but not executed.
+- **Geometry:** flat LBA addressing; nominal 612 cyl × 4 heads ×
+  17 sect × 512 B = 21307392 bytes (exactly Pleban's hdd.bin; the
+  616 figure belongs to the raw MFM capture format).
+- **Interrupt:** completion latches a disk VI (vector 0x80) on
+  the card [S] — board delivery is [TBD 5b]; the ROM's polling
+  boot works without it.
+
+Implementation: c900/storage/hdc.py (HardDiskController with
+_Drive containers); make_machine(hd_image=..., floppy_image=...).
+Gate met: the real ROM reads the boot block (lba 2) into
+0x080400 verbatim (tests/test_storage_pdmac.py, 41 checks).
+
+*Compiled 2026-12-05; updated milestones 3c, 3d, 3e, 3f, 4c, 5a. Sources: bsdphk/PyReveng3
 examples/CBM900 (PHK RE, BSD-2-Clause); MichalPleban/commodore-900-emulator
 (MIT, behavioural reference); datamuseum.dk wiki Commodore/
 CBM900 (DDHF); boot ROM disassembly run locally. Confidence marks per

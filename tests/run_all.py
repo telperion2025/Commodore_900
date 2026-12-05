@@ -25,6 +25,7 @@ SUITES = [
     ('crtc', 'test_crtc6545.py'),
     ('video', 'test_video_lores.py'),
     ('hires', 'test_video_hires.py'),
+    ('pdmac', 'test_storage_pdmac.py'),
     ('trap-ack', 'test_trap_ack.py'),
     ('cli', 'test_cli.py'),
 ]

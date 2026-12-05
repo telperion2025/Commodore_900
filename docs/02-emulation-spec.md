@@ -27,7 +27,13 @@ House conventions: spec before code, [C]/[S]/[TBD] confidence marks, Python-firs
 ### 1.4 Storage
 - **Floppy:** 5.25" quad-density 1.2 MB, SFD-1000-similar custom drive. [C] Controller model from PyReveng3's CBM900 FDC reverse engineering. [C]
 - **Hard disk:** WD1003-class controller [C]; 20 MB min (ST-225 / Miniscribe 3425), 40/67 MB options. [C]
-  - **Image geometry (fixed by datamuseum MFM capture):** iSBC-214-style format, 17 sectors, 4 heads, 616 cylinders, 512 B/sector, header CRC 0x1021, data CRC 0x140a0445. [C] [TBD 3f: `c900/storage/hdc.py` currently carries a 612-cylinder placeholder — reconcile against the MFM capture before the disk-boot milestone.]
+  - **Image geometry (resolved 5a):** the raw MFM capture records
+    17 sectors, 4 heads, 616 cylinders, 512 B/sector, header CRC
+    0x1021, data CRC 0x140a0445 [C — datamuseum capture format];
+    the flat image container follows Michal Pleban's shipped
+    hdd.bin, exactly 612 cylinders × 4 × 17 × 512 = 21307392
+    bytes [S: his src/bus.c machine_attach_disk], and the card
+    addresses media by flat LBA so any image size loads.
   - **No controller interrupts** — the Z8001 polls the command block done flag. Model the polling. [C]
   - Container: sector image + sidecar header carrying the geometry, so multiple HDD options coexist.
 - Custom C900 partitioning, different from the PC scheme. [C]
@@ -201,9 +207,30 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
 
 **Milestone 5 — Coherent to shell (the success gate)**
 
-- 5a. Storage controller model: floppy (PyReveng3 reference) and/or
-  WD1003 HDD polling model + image container (geometry pinned:
-  17 sectors x 4 heads x 616 cylinders). *Gate: boot blocks read.*
+- 5a. Storage controller model. **DONE** (2026-12-06): the PDMAC
+  disk card (c900/storage/hdc.py) — one doorbell (any write to
+  0x0500-0x05FF) serving BOTH controllers on the card: the WD2010
+  hard disk (16-byte SASI-style command block at physical
+  0x080000, armed = error byte 0x0C == 0xFF) and the Commodore
+  floppy (block at cb+0x10). Completion statuses [S: Pleban
+  src/bus.c]: 0x00 ok, 0x80 read/write done, 0x81 bad opcode, 0x92
+  not ready/out of range; completion echoes block[1]→+0x0D,
+  block[2]→+0x0E; opcode 0x0F moves the hard-disk command block
+  (new base in the DMA fields). LBA-flat image container
+  (geometry note above; the 612-vs-616 placeholder discrepancy
+  closed). make_machine(hd_image=..., floppy_image=...). *Gate
+  met [C — real-ROM doorbell trace]: after the two-keystroke
+  manual-boot gate the ROM arms the FLOPPY block first (READ
+  lba 2 → DMA 0x080400, completes 0x92 with no floppy), then a
+  hard-disk 0x0C command, then the hard-disk BOOT BLOCK READ
+  (opcode 0x08, lba 2, 1 sector → DMA 0x080400): completion 0x80
+  and the 512 bytes land at 0x080400 verbatim*
+  (tests/test_storage_pdmac.py, 41 checks). The disk-completion
+  vectored interrupt (vector 0x80) is latched on the card but
+  not yet delivered [TBD 5b] — the ROM polls the completion
+  byte, so boot works without it. The ROM validates the boot
+  block after reading (a synthetic pattern is rejected, no jump)
+  — the valid-block format is a 5b/5c input [TBD].
 - 5b. Kernel boot sequence to init. *Gate: kernel messages on
   console.*
 - 5c. `login:` prompt, shell session. *Gate: project success.*
@@ -246,5 +273,5 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
 - github.com/bsdphk/PyReveng3 (FDC RE)
 - bitsavers Z8000 CPU Technical Manual (Mar81)
 
-*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console). v1.6.1 (4a): the 6545-1 CRTC register model landed (c900/video/crtc6545.py + tests/test_crtc6545.py); docs/07's HD6845_PARAMS entry count corrected to 16.* v1.7 (4b): console card wired — CRTC ports 0x0410/0x0412/0x0418 into the 4a model, character VRAM region at physical 0x370000 (empirically re-pinned; the 0x3A window is unused by the boot console), make_machine(config='lores'), screen renderer; gate met (banner renders from video RAM).* v1.8 (4c): the hi-res video card landed — bitmap VRAM at physical 0x3E0000 (0x19000 bytes, 1024x800 1bpp), chargen extraction (ROM 0x45FE, 66-byte records, word 4 = (code << 8) | 0x0010, pixel words 9..30), template-match renderer (64x24, rows at +0x1200 + n*0x1000, 128-byte scanlines), make_machine(config='hires'); putchar's three-driver dispatch pinned (0x20cc glyph / 0x420c lo-res / 0x0bc8 serial); the glyph console's 1:0x614 cursor is byte-shuffled NSPSEG — genuine ROM behaviour; gate met (typed 'a' echoes on screen).*
+*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console). v1.6.1 (4a): the 6545-1 CRTC register model landed (c900/video/crtc6545.py + tests/test_crtc6545.py); docs/07's HD6845_PARAMS entry count corrected to 16.* v1.7 (4b): console card wired — CRTC ports 0x0410/0x0412/0x0418 into the 4a model, character VRAM region at physical 0x370000 (empirically re-pinned; the 0x3A window is unused by the boot console), make_machine(config='lores'), screen renderer; gate met (banner renders from video RAM).* v1.8 (4c): the hi-res video card landed — bitmap VRAM at physical 0x3E0000 (0x19000 bytes, 1024x800 1bpp), chargen extraction (ROM 0x45FE, 66-byte records, word 4 = (code << 8) | 0x0010, pixel words 9..30), template-match renderer (64x24, rows at +0x1200 + n*0x1000, 128-byte scanlines), make_machine(config='hires'); putchar's three-driver dispatch pinned (0x20cc glyph / 0x420c lo-res / 0x0bc8 serial); the glyph console's 1:0x614 cursor is byte-shuffled NSPSEG — genuine ROM behaviour; gate met (typed 'a' echoes on screen).* v1.9 (5a): the PDMAC disk card landed — shared doorbell 0x0500-0x05FF, armed SASI command blocks (hd at 0x080000, floppy at +0x10), Pleban completion statuses, LBA-flat image container (612-cyl pin closes the 612/616 TBD), make_machine(hd_image=...); gate met (the ROM's manual-boot path reads the boot block, lba 2 → 0x080400).*
 
