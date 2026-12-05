@@ -1,0 +1,32 @@
+name: split-images
+# One-shot helper (milestone 5b): splits the committed Coherent
+# disk image into base64 text chunks on a side branch so the
+# emulator sandbox can fetch them through the GitHub connector
+# (which refuses >~1MB display files). Safe to delete.
+on:
+  push:
+    paths:
+      - '.github/split-trigger.txt'
+permissions:
+  contents: write
+jobs:
+  split:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Split image into text chunks
+        run: |
+          mkdir -p chunks
+          base64 -w 0 assets/Coherent.0.7.3.Vol1.Hi.Res.bin > /tmp/vol1.b64
+          split -b 65536 -d -a 3 /tmp/vol1.b64 chunks/vol1-hires-chunk-
+          md5sum assets/Coherent.0.7.3.Vol1.Hi.Res.bin > chunks/manifest.txt
+          git hash-object assets/Coherent.0.7.3.Vol1.Hi.Res.bin >> chunks/manifest.txt
+          ls -la chunks >> chunks/manifest.txt
+      - name: Push chunks to the media-chunks branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B media-chunks
+          git add chunks
+          git commit -m "image chunks (auto, one-shot)"
+          git push origin media-chunks
