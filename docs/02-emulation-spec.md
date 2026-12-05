@@ -231,8 +231,22 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
   byte, so boot works without it. The ROM validates the boot
   block after reading (a synthetic pattern is rejected, no jump)
   — the valid-block format is a 5b/5c input [TBD].
-- 5b. Kernel boot sequence to init. *Gate: kernel messages on
-  console.*
+- 5b. Kernel boot sequence to init. **DONE** (2026-12-06): with the
+  real Coherent Vol 1 disk image attached (the committed
+  assets/Coherent.0.7.3.Vol1.Hi.Res.bin, 1184768 bytes, MD5
+  6448f98c...), the ROM validates the image's boot block (LBA 2 =
+  00 80 00 00), chain-loads through the PDMAC card (hd reads lba
+  25, 16, then 112 single-sector reads lba 1232-1353, all DMA
+  0x80520) and the Coherent kernel prints its banner on the SCC
+  console — "Coherent (914K, 10752) Version 0.7.2" — after the ROM
+  diagnostics (tests/test_boot_coherent.py, 12 checks). The kernel
+  then issues its own doorbell commands (hd SetDriveParams 0x0C, fd
+  READ lba 1 → DMA 0x99600, no floppy attached) and parks in a
+  Z8001 HALT at logical pc 0x300fc2 (physical 0x80fc2 via MMU
+  segment 0x30, FCW 0xd000) waiting for the CIO1 CT3 100 Hz timer
+  / disk vectored interrupt — interrupt delivery (CT3 timer model,
+  VI/NVI request path, vector acknowledge) is milestone 5c work
+  [TBD]. Gate met (kernel messages on console).
 - 5c. `login:` prompt, shell session. *Gate: project success.*
 
 **Milestone 6 — graphics**
@@ -273,5 +287,5 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
 - github.com/bsdphk/PyReveng3 (FDC RE)
 - bitsavers Z8000 CPU Technical Manual (Mar81)
 
-*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console). v1.6.1 (4a): the 6545-1 CRTC register model landed (c900/video/crtc6545.py + tests/test_crtc6545.py); docs/07's HD6845_PARAMS entry count corrected to 16.* v1.7 (4b): console card wired — CRTC ports 0x0410/0x0412/0x0418 into the 4a model, character VRAM region at physical 0x370000 (empirically re-pinned; the 0x3A window is unused by the boot console), make_machine(config='lores'), screen renderer; gate met (banner renders from video RAM).* v1.8 (4c): the hi-res video card landed — bitmap VRAM at physical 0x3E0000 (0x19000 bytes, 1024x800 1bpp), chargen extraction (ROM 0x45FE, 66-byte records, word 4 = (code << 8) | 0x0010, pixel words 9..30), template-match renderer (64x24, rows at +0x1200 + n*0x1000, 128-byte scanlines), make_machine(config='hires'); putchar's three-driver dispatch pinned (0x20cc glyph / 0x420c lo-res / 0x0bc8 serial); the glyph console's 1:0x614 cursor is byte-shuffled NSPSEG — genuine ROM behaviour; gate met (typed 'a' echoes on screen).* v1.9 (5a): the PDMAC disk card landed — shared doorbell 0x0500-0x05FF, armed SASI command blocks (hd at 0x080000, floppy at +0x10), Pleban completion statuses, LBA-flat image container (612-cyl pin closes the 612/616 TBD), make_machine(hd_image=...); gate met (the ROM's manual-boot path reads the boot block, lba 2 → 0x080400).*
+*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console). v1.6.1 (4a): the 6545-1 CRTC register model landed (c900/video/crtc6545.py + tests/test_crtc6545.py); docs/07's HD6845_PARAMS entry count corrected to 16.* v1.7 (4b): console card wired — CRTC ports 0x0410/0x0412/0x0418 into the 4a model, character VRAM region at physical 0x370000 (empirically re-pinned; the 0x3A window is unused by the boot console), make_machine(config='lores'), screen renderer; gate met (banner renders from video RAM).* v1.8 (4c): the hi-res video card landed — bitmap VRAM at physical 0x3E0000 (0x19000 bytes, 1024x800 1bpp), chargen extraction (ROM 0x45FE, 66-byte records, word 4 = (code << 8) | 0x0010, pixel words 9..30), template-match renderer (64x24, rows at +0x1200 + n*0x1000, 128-byte scanlines), make_machine(config='hires'); putchar's three-driver dispatch pinned (0x20cc glyph / 0x420c lo-res / 0x0bc8 serial); the glyph console's 1:0x614 cursor is byte-shuffled NSPSEG — genuine ROM behaviour; gate met (typed 'a' echoes on screen).* v1.9 (5a): the PDMAC disk card landed — shared doorbell 0x0500-0x05FF, armed SASI command blocks (hd at 0x080000, floppy at +0x10), Pleban completion statuses, LBA-flat image container (612-cyl pin closes the 612/616 TBD), make_machine(hd_image=...); gate met (the ROM's manual-boot path reads the boot block, lba 2 → 0x080400).* *v1.10 (5b): Coherent kernel boot gate met — the real Vol 1 image validates at LBA 2, chain-loads through the PDMAC, and the kernel banner prints on the SCC console; the kernel's own doorbell commands and its idle HALT (pc 0x300fc2, awaiting the CT3/VI interrupt, 5c) are pinned in tests/test_boot_coherent.py.*
 

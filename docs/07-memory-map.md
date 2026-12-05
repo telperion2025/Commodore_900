@@ -456,7 +456,43 @@ _Drive containers); make_machine(hd_image=..., floppy_image=...).
 Gate met: the real ROM reads the boot block (lba 2) into
 0x080400 verbatim (tests/test_storage_pdmac.py, 41 checks).
 
-*Compiled 2026-12-05; updated milestones 3c, 3d, 3e, 3f, 4c, 5a. Sources: bsdphk/PyReveng3
+## 14. Milestone 5b — Coherent kernel boot (DONE 2026-12-06)
+
+With the real Coherent Vol 1 image attached
+(assets/Coherent.0.7.3.Vol1.Hi.Res.bin, 1184768 bytes, MD5
+6448f98cfca90b6043cfa1181e668b97, boot block LBA 2 = 00 80 00 00):
+
+- **Chain-load [C — command log]:** after the manual-boot gate the
+  ROM reads hd lba 25 and lba 16, then 112 single-sector hd reads
+  lba 1232-1353, all DMA 0x80520, then transfers control. The SCC
+  console carries the full banner: the ROM diagnostics ("Commodore
+  C900 diagnostics V1.0 (6/14/85)", "Memory test: 1024K OK",
+  "CIO1 (U78) register test: ") followed by the kernel's own
+  "Coherent (914K, 10752) Version 0.7.2".
+- **Kernel start [C]:** the kernel executes at logical pc
+  0x300c8c-0x300fc2 (FCW 0xd000, physical 0x80fc2 via MMU segment
+  0x30) — Coherent is a segmented-mode Z8001 program mapped high
+  through descriptor 0x30.
+- **Kernel doorbell commands [C]:** hd SetDriveParams (opcode
+  0x0C) and fd READ lba 1 → DMA 0x99600 (completes 0x92, no
+  floppy) — the kernel drives the PDMAC card itself.
+- **Kernel idle [C]:** after its own disk setup the kernel parks
+  in a Z8001 HALT at pc 0x300fc2 with NO further I/O — the
+  wait-for-interrupt idle. The wakeup is the CIO1 CT3 100 Hz
+  timer (continuous mode, IP bit 0x20 + IE 0x40 + MICR MIE,
+  vector CTIV with CTVIS) and the disk VI (one-shot, vector
+  0x80), CT3 outranking the disk in daisy-chain priority [S:
+  Pleban src/bus.c ~lines 467-499]. Z8001 PSA vectors: NVI at
+  psap+0x30, VI at +0x38 (already pinned in the trap suite, §6).
+  Interrupt delivery (CT3 timer model, NVI/VI request path on the
+  native CPU, vector acknowledge) is milestone 5c work [TBD].
+
+Implementation: no new hardware model — the 5a card already
+carries the boot. Gate met: kernel banner on the SCC console
+(tests/test_boot_coherent.py, 12 checks; the kernel-boot gate
+skips on a fresh clone alongside the other ROM-gated suites).
+
+*Compiled 2026-12-05; updated milestones 3c, 3d, 3e, 3f, 4c, 5a, 5b. Sources: bsdphk/PyReveng3
 examples/CBM900 (PHK RE, BSD-2-Clause); MichalPleban/commodore-900-emulator
 (MIT, behavioural reference); datamuseum.dk wiki Commodore/
 CBM900 (DDHF); boot ROM disassembly run locally. Confidence marks per
