@@ -54,13 +54,32 @@ Implemented and tested families:
   (OR-with-1 semantics), `in/inb/out/outb/sin/sinb/sout/soutb`,
   `exts/extsb/extsl`, `dab` [C]
 
-Deferred (raise `MachineError`, listed in the suite's `DEFERRED`):
+Also implemented (3b/3e/3f additions, credited per docs/08):
 
-- `cps*` compare-and-skip block family (all sizes/variants)
-- `tr*` translate family (`trdb/trib/trirb/trtdb/trtib/trtirb` etc.)
 - Block I/O: `ini/ind/outi/outd` + repeat + special + byte variants
-- Multibus: `mreq/mrd/mwr/mbit/mres/mset`
-- EPU extended instructions (`ext0e/ext0f/ext8e/ext8f`), reserved opcodes
+  (3b; 3e re-pinned the IN/OUT register roles per Pleban)
+- `cps*` compare-and-skip memory-string family (3e) and the byte block
+  families `ldib/lddb/cpib/cpirb/cpdb/cpdrb`
+- Multibus: `mbit/mres/mset/mreq` (3e; C900 MI pin tied [S: Pleban])
+- `tr*` translate family: `trib/trirb/trdb/trdrb` (in-place, repeat
+  unconditional) and `trtib/trtirb/trtdb/trtdrb` (test, repeat while
+  xlt == 0); RH1 always receives the translated byte (3f,
+  [S: MAME ZB8 handlers])
+- EPU extended instructions `ext0e/ext0f/ext8e/ext8f` + the `Z4F`
+  extended memory-transfer family: EPU-disabled raises the
+  extended-instruction trap via the EPU PSA entry (pushed PC = the
+  SECOND word, opcode word as third stack word); EPU-enabled is a
+  no-op on the C900 (no EPU attached) (3f, [S: MAME CHECK_EXT_INSTR])
+
+**Instruction coverage is now 100%**: every opcode the table dispatches
+has an implementation; there is no DEFERRED set any more. Reserved
+opcodes are table gaps and raise the reserved-instruction trap
+(TRAP vector), matching MAME.
+
+Trap-vector pin (3f, [S: MAME Z36_0000_0000 sets Z8000_TRAP]): BPT
+(opcode 0x3600 exactly) is delivered via the TRAP PSA entry, not the
+EPU entry; the 0x36xx escapes beyond the exact BPT word are reserved
+opcodes (table gaps), not EPU escapes.
 
 ## Conventions pinned against MAME source this milestone
 
@@ -83,6 +102,13 @@ Deferred (raise `MachineError`, listed in the suite's `DEFERRED`):
 - Block repeats: LDI family repeats while count remains and the word2 cc
   nibble is 0; CPI family re-derives Z from the cc condition each
   iteration and repeats while count remains and Z is clear.
+- Translate encodings: word1 = `0xB8 ddN0 subop`; word2 = count in
+  bits 8-11, the TABLE address-pair in bits 4-7 (MAME GET_SRC(OP1,NIB2)
+  with NIB2 = shift 4).  The repeat test forms encode the trailing
+  nibble 1110; the in-place repeat forms differ in the word1 sub-op.
+- EPU traps: the pushed PC points at the word AFTER the opcode (the
+  architectural "second word"), so a software EPU emulator (WEGA's FP
+  emulator) decodes the trailing words from the saved PC.
 
 ## [C] Items — verify against real hardware before ROM work
 

@@ -110,5 +110,5 @@ Key decisions:
 - github.com/bsdphk/PyReveng3 (FDC RE)
 - bitsavers Z8000 CPU Technical Manual (Mar81)
 
-*Spec v1.4, 2026-12-05 — v1.3 at 3d; milestone table updated at 3e (first diagnostic output; core LDM/block-family fixes; presence-aware memory).*
+*Spec v1.5, 2026-12-05 — v1.4 at 3e. v1.5 (3f-prep): 100% instruction coverage in the native core — translate family (ZB8), EPU extended-instruction escapes with the architectural EPU trap (pushed PC = second word), and the BPT vector pinned to the TRAP PSA entry [S: MAME Z36_0000_0000].*
 

@@ -24,9 +24,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(
 from c900.bus import Bus
 from c900.board import Board
 from c900.cpu.z8001_native import (
-    Z8001Native, F_SEG, F_SN,
+    Z8001Native, F_SEG, F_SN, F_EPU,
     TRAP_RESERVED, TRAP_PRIVILEGED, TRAP_SYSCALL, TRAP_SEGMENT,
-    PSA_TRAP, PSA_SYSCALL, PSA_SEGTRAP)
+    TRAP_EPU, TRAP_BREAKPOINT,
+    PSA_TRAP, PSA_SYSCALL, PSA_SEGTRAP, PSA_EPU)
 from c900.mmu.z8010 import Z8010, M_MSEN, M_TRNS, M_ID, A_RD, A_SYS, V_RDV, V_SYSV
 
 FAILURES = []
@@ -370,6 +371,90 @@ def test_real_rom_segment_trap():
           repr(mmu.segment_trap))
 
 
+
+
+# =====================================================================
+# 9. EPU escape trap (extended instructions) [S MAME CHECK_EXT_INSTR]
+# =====================================================================
+
+def test_ext_epu_trap_cycle():
+    """ext0e imm8 with the EPA/EPU enable flag CLEAR: the architectural
+    extended-instruction trap via the EPU PSA entry.  The pushed PC
+    points at the SECOND word (the word after the opcode) so a software
+    EPU emulator can decode the rest; the opcode word is the third
+    pushed word [S MAME Interrupt() Z8000_EPU branch]."""
+    cpu = Z8001Native()
+    m = cpu.mem
+    psa_entry(m, PSA_EPU, 0xC000, 0, 0x1000)
+    words_at(m, 0x1000, [0x2109, 0xBEEF])       # handler: ld r9,#0xBEEF
+    # code at 0x2000: 0x0E55 (ext0e 0x55), 0x8D00 (NOP)
+    words_at(m, 0x2000, [0x0E55, 0x8D00])
+    cpu.change_fcw(F_SEG)                        # EPU flag clear
+    cpu.nspseg = 0x0100
+    cpu.nspoff = 0x8000
+    cpu.set_pc(0x2000)
+    cpu.step()
+    check('EPU trap requested', cpu.trap_req == TRAP_EPU,
+          repr(cpu.trap_req))
+    check('PC left at the second word (0x2002)',
+          cpu.pc == 0x2002, hex(cpu.pc))
+    cpu.step()
+    check('delivered via EPU vector (handler runs)',
+          cpu.pc == 0x1004 and cpu.rw(9) == 0xBEEF,
+          '%s r9=%s' % (hex(cpu.pc), hex(cpu.rw(9))))
+    check('new FCW from EPU PSA entry', cpu.fcw == 0xC000, hex(cpu.fcw))
+    check('request cleared', cpu.trap_req == 0, repr(cpu.trap_req))
+    check('last trap recorded', cpu.last_trap == TRAP_EPU,
+          repr(cpu.last_trap))
+    # stack layout [SP]=opcode word, [SP+2]=old FCW, [SP+4..]=PC long
+    sp = (1 << 16) | cpu.rw(15)
+    check('stack: opcode word on top', cpu.rd_w(sp) == 0x0E55,
+          hex(cpu.rd_w(sp)))
+    check('stack: pushed PC = 0x2002 (second word)',
+          cpu.rd_w(sp + 4) == 0x0000 and cpu.rd_w(sp + 6) == 0x2002,
+          '%04x %04x' % (cpu.rd_w(sp + 4), cpu.rd_w(sp + 6)))
+
+
+def test_ext_epu_enabled_noop():
+    """With F_EPU SET the escape is consumed with no effect (no EPU is
+    attached on the C900) [S MAME: the EPU code paths are no-ops]."""
+    cpu = Z8001Native()
+    m = cpu.mem
+    words_at(m, 0x2000, [0x0E55, 0x8D00, 0x8D00])
+    cpu.change_fcw(F_SEG | F_EPU)
+    cpu.set_pc(0x2000)
+    cpu.step()
+    check('ext0e enabled: no trap', cpu.trap_req == 0, repr(cpu.trap_req))
+    check('ext0e enabled: single-word consume', cpu.pc == 0x2002,
+          hex(cpu.pc))
+
+
+def test_bpt_trap_cycle():
+    """BPT (opcode 0x3600 exactly) raises the TRAP-type trap and is
+    delivered via the TRAP PSA entry — NOT the EPU entry
+    [S MAME Z36_0000_0000 sets Z8000_TRAP]."""
+    cpu = Z8001Native()
+    m = cpu.mem
+    psa_entry(m, PSA_TRAP, 0xC000, 0, 0x1000)
+    words_at(m, 0x1000, [0x2109, 0xBEEF])
+    words_at(m, 0x2000, [0x3600, 0x8D00])
+    cpu.change_fcw(F_SEG)
+    cpu.nspseg = 0x0100
+    cpu.nspoff = 0x8000
+    cpu.set_pc(0x2000)
+    cpu.step()
+    check('bpt trap requested', cpu.trap_req == TRAP_BREAKPOINT,
+          repr(cpu.trap_req))
+    cpu.step()
+    check('delivered via TRAP vector (handler runs)',
+          cpu.pc == 0x1004 and cpu.rw(9) == 0xBEEF,
+          '%s r9=%s' % (hex(cpu.pc), hex(cpu.rw(9))))
+    sp = (1 << 16) | cpu.rw(15)
+    check('stack: bpt opcode word on top', cpu.rd_w(sp) == 0x3600,
+          hex(cpu.rd_w(sp)))
+
+
+
 # =====================================================================
 
 if __name__ == '__main__':
@@ -382,10 +467,13 @@ if __name__ == '__main__':
         test_translation_passthrough,
         test_mmu_translated_boot,
         test_real_rom_segment_trap,
+        test_ext_epu_trap_cycle,
+        test_ext_epu_enabled_noop,
+        test_bpt_trap_cycle,
     ]
     for t in tests:
         print(t.__name__)
         t()
-    print('\ntrap-ack suite (3d)  pass: %d   fail: %d'
+    print('\ntrap-ack suite (3f)  pass: %d   fail: %d'
           % (_OK[0], len(FAILURES)))
     sys.exit(1 if FAILURES else 0)

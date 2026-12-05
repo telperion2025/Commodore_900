@@ -46,8 +46,7 @@ DEFERRED = {
     'inib', 'indb', 'outib', 'outdb', 'sinib', 'sindb', 'soutib', 'soutdb',
     'ldib', 'lddb', 'cpib', 'cpdb', 'cpirb', 'cpdrb',
     'mreq', 'mrd', 'mwr', 'mbit', 'mres', 'mset',
-    'trdb', 'trdrb', 'trib', 'trirb', 'trtdb', 'trtdrb', 'trtib', 'trtirb',
-    'ext0e', 'ext0f', 'ext8e', 'ext8f', 'extended', 'epu',
+    'epu',
     'rsvd36', 'rsvd38', 'rsvd78', 'rsvd7e', 'rsvd9d', 'rsvd9f',
     'rsvdb9', 'rsvdbf', 'rsvd',
 }
@@ -918,6 +917,141 @@ def test_coverage():
             bases.add(toks[0])
     unknown = bases - set(_IMPL) - DEFERRED
     check('coverage', not unknown, 'unhandled: %s' % sorted(unknown))
+
+
+# ================================================== translate [ZB8, 3f]
+
+
+def test_translate_trib():
+    # trib @rd,@rs,rbr: mem[dst] = table[mem[dst]] in place, RH1 = xlt
+    # [S: MAME ZB8_ddN0_0000_0000 handler]
+    c = fresh()
+    seg_pair(c, 10, 3, 0x0100)          # data-string pair -> 0x030100
+    seg_pair(c, 12, 3, 0x0000)          # table pair -> 0x030000
+    for i in range(0x100):
+        c.mem[0x030000 + i] = (i + 1) & 0xFF   # table[i] = i+1
+    c.wr_b(0x030100, 0x40)
+    c.set_rw(3, 1)                       # count
+    op = asm('ZB8_ddN0_0000_0000_rrrr_ssN0_0000', d=10)
+    w2 = (3 << 8) | (12 << 4) | 0        # cnt=r3, table pair=12
+    step(c, [op, w2])
+    check('trib translated', c.rd_b(0x030100) == 0x41,
+          hex(c.rd_b(0x030100)))
+    check('trib RH1', c.rb(1) == 0x41, hex(c.rb(1)))
+    check('trib count', c.rw(3) == 0, hex(c.rw(3)))
+    check('trib V', c.fcw & F_PV, hex(c.fcw))
+    check('trib string advance', c.rw(11) == 0x0101, hex(c.rw(11)))
+
+
+def test_translate_trirb():
+    # trirb repeats unconditionally while the count remains
+    # [S: MAME ZB8_ddN0_0100 handler: m_pc -= 4 without a Z test]
+    c = fresh()
+    seg_pair(c, 10, 3, 0x0100)
+    seg_pair(c, 12, 3, 0x0000)
+    for i in range(0x100):
+        c.mem[0x030000 + i] = (i + 1) & 0xFF
+    for i in range(4):
+        c.wr_b(0x030100 + i, 0x40 + i)
+    c.set_rw(3, 4)
+    op = asm('ZB8_ddN0_0100_0000_rrrr_ssN0_0000', d=10)
+    w2 = (3 << 8) | (12 << 4) | 0
+    load(c, [op, w2])
+    c.pc = 0
+    for _ in range(4):
+        c.step()
+    check('trirb translated all',
+          all(c.rd_b(0x030100 + i) == 0x41 + i for i in range(4)),
+          [c.rd_b(0x030100 + i) for i in range(4)])
+    check('trirb RH1 = last', c.rb(1) == 0x44, hex(c.rb(1)))
+    check('trirb count', c.rw(3) == 0, hex(c.rw(3)))
+
+
+def test_translate_trdb():
+    # trdb: the data-string register moves DOWN
+    c = fresh()
+    seg_pair(c, 10, 3, 0x0104)          # string end -> 0x030104
+    seg_pair(c, 12, 3, 0x0000)
+    for i in range(0x100):
+        c.mem[0x030000 + i] = (i + 1) & 0xFF
+    c.wr_b(0x030104, 0x50)
+    c.set_rw(3, 1)
+    op = asm('ZB8_ddN0_1000_0000_rrrr_ssN0_0000', d=10)
+    w2 = (3 << 8) | (12 << 4) | 0
+    step(c, [op, w2])
+    check('trdb translated', c.rd_b(0x030104) == 0x51,
+          hex(c.rd_b(0x030104)))
+    check('trdb string down', c.rw(11) == 0x0103, hex(c.rw(11)))
+
+
+def test_translate_trtib():
+    # trtib: TEST only — no memory write; Z set when xlt == 0
+    c = fresh()
+    seg_pair(c, 10, 3, 0x0100)
+    seg_pair(c, 12, 3, 0x0000)
+    c.mem[0x030000 + 0x40] = 0          # table[0x40] = 0
+    c.mem[0x030000 + 0x41] = 0x99        # table[0x41] = 0x99
+    c.wr_b(0x030100, 0x40)
+    c.set_rw(3, 1)
+    op = asm('ZB8_ddN0_0010_0000_rrrr_ssN0_0000', d=10)
+    w2 = (3 << 8) | (12 << 4) | 0
+    c.fcw &= ~F_Z
+    step(c, [op, w2])
+    check('trtib no writeback', c.rd_b(0x030100) == 0x40,
+          hex(c.rd_b(0x030100)))
+    check('trtib Z set on zero xlt', c.fcw & F_Z, hex(c.fcw))
+    check('trtib RH1', c.rb(1) == 0, hex(c.rb(1)))
+    # second byte translates nonzero: Z cleared (the string register
+    # has already advanced to +1)
+    c.wr_b(0x030101, 0x41)
+    c.set_rw(3, 1)
+    step(c, [op, w2])
+    check('trtib Z cleared on nonzero xlt', not (c.fcw & F_Z), hex(c.fcw))
+    check('trtib RH1 nonzero', c.rb(1) == 0x99, hex(c.rb(1)))
+
+
+def test_translate_trtirb():
+    # trtirb repeats while the count remains AND xlt == 0
+    # [S: MAME ZB8_ddN0_0110 handler: repeats if (!xlt)]
+    c = fresh()
+    seg_pair(c, 10, 3, 0x0100)
+    seg_pair(c, 12, 3, 0x0000)
+    c.mem[0x030000 + 0x40] = 0
+    c.mem[0x030000 + 0x41] = 0x99
+    c.wr_b(0x030100, 0x40)
+    c.wr_b(0x030101, 0x41)
+    c.wr_b(0x030102, 0x41)
+    c.set_rw(3, 5)
+    op = asm('ZB8_ddN0_0110_0000_rrrr_ssN0_1110', d=10)
+    w2 = (3 << 8) | (12 << 4) | 0xE      # repeat trailing nibble 1110
+    load(c, [op, w2])
+    c.pc = 0
+    c.step()                             # xlt = 0 -> repeats
+    check('trtirb repeats on zero xlt', c.pc == 0, hex(c.pc))
+    check('trtirb count 4', c.rw(3) == 4, hex(c.rw(3)))
+    c.step()                             # xlt = 0x99 -> stops
+    check('trtirb stops on nonzero xlt', c.pc == 4, hex(c.pc))
+    check('trtirb count 3', c.rw(3) == 3, hex(c.rw(3)))
+    check('trtirb Z clear', not (c.fcw & F_Z), hex(c.fcw))
+    check('trtirb V clear (count remains)', not (c.fcw & F_PV),
+          hex(c.fcw))
+
+
+def test_translate_trtdb():
+    # trtdb: test form, data-string register moves DOWN
+    c = fresh()
+    seg_pair(c, 10, 3, 0x0104)
+    seg_pair(c, 12, 3, 0x0000)
+    c.mem[0x030000 + 0x40] = 0x99
+    c.wr_b(0x030104, 0x40)
+    c.set_rw(3, 1)
+    op = asm('ZB8_ddN0_1010_0000_rrrr_ssN0_0000', d=10)
+    w2 = (3 << 8) | (12 << 4) | 0
+    step(c, [op, w2])
+    check('trtdb no writeback', c.rd_b(0x030104) == 0x40,
+          hex(c.rd_b(0x030104)))
+    check('trtdb RH1', c.rb(1) == 0x99, hex(c.rb(1)))
+    check('trtdb string down', c.rw(11) == 0x0103, hex(c.rw(11)))
 
 
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith('test_')]

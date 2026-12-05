@@ -542,7 +542,11 @@ class Z8001Native:
                                               # the same Z8000_TRAP request]
                TRAP_PRIVILEGED: PSA_TRAP,
                TRAP_SYSCALL: PSA_SYSCALL,
-               TRAP_BREAKPOINT: PSA_EPU,    # [C: 0x36 is EPU-escape family]
+               TRAP_BREAKPOINT: PSA_TRAP,    # [S: MAME Z36_0000_0000 sets
+                                              # Z8000_TRAP; bpt is opcode
+                                              # 0x3600 exactly, and the
+                                              # reserved 0x36xx escapes
+                                              # no-op instead]
                TRAP_EPU: PSA_EPU,
                TRAP_SEGMENT: PSA_SEGTRAP}[t]
         third = self.trap_tag if t == TRAP_SEGMENT else self.trap_op_word
@@ -2143,6 +2147,104 @@ def i_block_string(c, op, f):
     _block_string(c, op, down, repeat, size)
 
 
+# ============================================== translate [ZB8, MAME]
+# [S: MAME z8000ops.hxx ZB8_* handlers, BSD-3].  Two-word encoding:
+# word1 = B8 ddN0 subop; word2 = count in bits 8-11, the translate
+# TABLE address-pair in bits 4-7, trailing 0000 (or 1110 for the
+# repeat test forms).  The translated byte always lands in RH1
+# (c.rb(1), MAME RB(1)).  Byte-only family.
+
+
+def _tr_test(c, op, down, repeat):
+    """trtib/trtirb/trtdb/trtdrb @rd,@rs,rr — translate and TEST.
+
+    xlt = mem[table + mem[dst]]; Z is set when xlt == 0, else cleared;
+    RH1 = xlt; the data-string register advances +1 (inc forms) or
+    -1 (dec forms); PV is set when the count reaches 0, else cleared;
+    repeat (pc -= 4) while the count is nonzero and xlt == 0."""
+    w2 = c.fetch_w()
+    dst_reg = (op >> 4) & 15
+    cnt = (w2 >> 8) & 15
+    tbl = (w2 >> 4) & 15
+    da = c.addr_from_reg(dst_reg)
+    xlt = c.rd_b(c.addr_add(c.addr_from_reg(tbl), c.rd_b(da)))
+    if xlt:
+        c.fcw &= ~F_Z
+    else:
+        c.fcw |= F_Z
+    c.set_rb(1, xlt)
+    if down:
+        c.sub_from_addr_reg(dst_reg, 1)
+    else:
+        c.add_to_addr_reg(dst_reg, 1)
+    new_cnt = (c.rw(cnt) - 1) & 0xFFFF
+    c.set_rw(cnt, new_cnt)
+    if new_cnt:
+        c.fcw &= ~F_PV
+        if repeat and not xlt:
+            c._advance(-4)
+    else:
+        c.fcw |= F_PV
+
+
+def _tr_inplace(c, op, down, repeat):
+    """trib/trirb/trdb/trdrb @rd,@rs,rbr — translate IN PLACE.
+
+    xlt = mem[table + mem[dst]] replaces mem[dst]; RH1 is destroyed
+    (loaded with xlt); the data-string register advances +1/-1; PV is
+    set when the count reaches 0, else cleared; the repeat forms
+    (trirb/trdrb) repeat (pc -= 4) unconditionally while the count is
+    nonzero.  Z is not touched [S: MAME handlers set no Z here;
+    manual scan ambiguous [C]]."""
+    w2 = c.fetch_w()
+    dst_reg = (op >> 4) & 15
+    cnt = (w2 >> 8) & 15
+    tbl = (w2 >> 4) & 15
+    da = c.addr_from_reg(dst_reg)
+    xlt = c.rd_b(c.addr_add(c.addr_from_reg(tbl), c.rd_b(da)))
+    c.wr_b(da, xlt)
+    c.set_rb(1, xlt)
+    if down:
+        c.sub_from_addr_reg(dst_reg, 1)
+    else:
+        c.add_to_addr_reg(dst_reg, 1)
+    new_cnt = (c.rw(cnt) - 1) & 0xFFFF
+    c.set_rw(cnt, new_cnt)
+    if new_cnt:
+        c.fcw &= ~F_PV
+        if repeat:
+            c._advance(-4)
+    else:
+        c.fcw |= F_PV
+
+
+@_I('trib', 'trdb')
+def i_tr_inplace(c, op, f):
+    # word1 NIB3 sub-op: 0000 trib, 0100 trirb, 1000 trdb, 1100 trdrb
+    down = '_1000_' in f.handler or '_1100_' in f.handler
+    repeat = '_0100_' in f.handler or '_1100_' in f.handler
+    _tr_inplace(c, op, down, repeat)
+
+
+@_I('trirb', 'trdrb')
+def i_tr_inplace_rep(c, op, f):
+    down = '_1100_' in f.handler
+    _tr_inplace(c, op, down, True)
+
+
+@_I('trtib', 'trtdb')
+def i_tr_test(c, op, f):
+    # word1 NIB3 sub-op: 0010 trtib, 0110 trtirb, 1010 trtdb, 1110 trtdrb
+    down = '_1010_' in f.handler or '_1110_' in f.handler
+    _tr_test(c, op, down, False)
+
+
+@_I('trtirb', 'trtdrb')
+def i_tr_test_rep(c, op, f):
+    down = '_1110_' in f.handler
+    _tr_test(c, op, down, True)
+
+
 # ================================================================= control
 
 @_I('jr')
@@ -2274,6 +2376,29 @@ def i_sc(c, op, f):
 @_I('bpt')
 def i_bpt(c, op, f):
     c.trap_req = TRAP_BREAKPOINT
+
+
+# ------------------------------------------------ EPU escapes [Z0E/Z0F/Z4F/Z8E/Z8F]
+# [S: MAME CHECK_EXT_INSTR, BSD-3].  Extended-processor instructions:
+# when the EPA/EPU enable flag (F_EPU) is clear they raise the
+# extended-instruction trap (EPU PSA vector), pushing the opcode word
+# as the third stack word, so a software EPU emulator can decode the
+# rest from the saved state.  The C900 has no EPU, so the flag-set
+# path is a no-op.  ext0e/0f/8e/8f carry an 8-bit EPU code in the
+# instruction word's low byte (MAME GET_IMM8(0) — single word); the
+# Z4F family must NOT fetch any trailing words before raising the
+# trap: the architectural trap PC points at the SECOND word, where
+# software (e.g. WEGA's FP emulator) decodes the rest from the saved
+# PC [S: annotated during opmap generation, corroborated by MAME
+# Z4F_ext which fetches nothing].
+
+@_I('ext0e', 'ext0f', 'ext8e', 'ext8f', 'extended')
+def i_ext(c, op, f):
+    if not (c.fcw & F_EPU):
+        c.trap_req = TRAP_EPU
+    # F_EPU set: no EPU is attached (C900); the escape is consumed
+    # with no effect.  [TBD 3f+]: a future board could attach a
+    # software EPU behind this flag.
 
 
 # ================================================================= flags
