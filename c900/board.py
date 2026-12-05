@@ -44,9 +44,21 @@ class PhysicalMemory(bytearray):
         self.rom_size = 0
         self.ram_seg_lo = FIRST_RAM_SEG
         self.ram_seg_hi = FIRST_RAM_SEG - 1     # no RAM until reset
+        # device-backed memory regions (video cards): (lo, hi, buffer)
+        # added by Board.attach_memory; presence + read/write delegate
+        # to the owning device's buffer [C: video VRAM windows 4b]
+        self.regions = []
+
+    def _region(self, addr):
+        for lo, hi, buf in self.regions:
+            if lo <= addr < hi:
+                return lo, buf
+        return None
 
     def _populated(self, addr):
         seg = addr >> 16
+        if self._region(addr) is not None:
+            return True
         return self.ram_seg_lo <= seg <= self.ram_seg_hi
 
     def __getitem__(self, key):
@@ -54,6 +66,10 @@ class PhysicalMemory(bytearray):
             a = key & 0x7FFFFF
             if a < self.rom_size:
                 return super().__getitem__(a)
+            r = self._region(a)
+            if r is not None:
+                lo, buf = r
+                return buf[a - lo]
             if self._populated(a):
                 return super().__getitem__(a)
             return OPEN_BUS                # no responder [S]
@@ -64,6 +80,11 @@ class PhysicalMemory(bytearray):
             a = key & 0x7FFFFF
             if a < self.rom_size:
                 return                      # ROM is read-only [S]
+            r = self._region(a)
+            if r is not None:
+                lo, buf = r
+                buf[a - lo] = value
+                return
             if self._populated(a):
                 super().__setitem__(a, value)
                 return
@@ -149,6 +170,19 @@ class Board:
         """Register a device on an I/O port range."""
         self.bus.devices[(lo, hi)] = device
         return device
+
+    def attach_memory(self, lo, hi, buffer):
+        """Back a physical memory range with a device's buffer
+        (video-card VRAM): the range becomes present and CPU cycles
+        in it read/write the device's own storage [C: lo-res console
+        VRAM at 0x370000, hi-res bitmap at 0x3E0000 — boot-ROM
+        write traces]. The buffer must support len() and indexing;
+        hi - lo must equal len(buffer). Device VRAM is NOT cleared
+        by reset() (a card keeps its memory across CPU reset)."""
+        if hi - lo != len(buffer):
+            raise ValueError('memory region size mismatch')
+        self.mem.regions.append((lo, hi, buffer))
+        return buffer
 
     def attach_mmu(self, mmu, port_low, name=None):
         """Attach a Z8010 at its Special I/O port-low (0xFC / 0xF8).

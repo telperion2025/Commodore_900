@@ -22,6 +22,16 @@ def make_machine(config="server", ram_kb=1024, boot_roms=None):
     board exposes ``board.keyboard`` (the CIO1 device, ``press``/
     ``type``) and ``board.scc_console`` (the SCC transcript).
 
+    config "lores" (milestone 4b): the console video card is
+    present — 16 KB of character VRAM at physical 0x370000 (80x25
+    cells, char+attribute words) and a 6845-family CRTC at I/O
+    ports 0x0410/0x0412/0x0418 [C — boot-ROM port + VRAM write
+    traces; the ROM's HD6845_PARAMS table programs the CRTC and
+    the diagnostics console switches to the video screen]. The
+    returned board exposes ``board.video`` (the LoresConsole:
+    ``board.video.text()`` renders the screen from VRAM, geometry
+    from the CRTC register file).
+
     ram_kb defaults to 1024: real machines have 1 MB [S: Michal
     Pleban's emulator src/bus.c RAM1M], and the boot ROM's chktop
     complement check requires more than 8 populated segments, so a
@@ -62,6 +72,20 @@ def make_machine(config="server", ram_kb=1024, boot_roms=None):
         board.attach(lo, hi, cio_u66)
     board.keyboard = cio_u78         # harness key injection point
     board.scc_console = serial
+    # console video card (milestone 4b): CRTC ports 0x0410-0x0418 and
+    # 16 KB character VRAM at physical 0x370000 [C — boot-ROM traces].
+    # ONLY on the "lores" config: the VRAM presence is what makes the
+    # boot ROM's 0x37 probe succeed (NSPOFF=2) — attaching it on the
+    # bare server config would falsely answer the video probe (the
+    # pre-3e lesson in reverse).
+    from c900.video.lores import LoresConsole, LORES_REG_PORT, \
+        LORES_STROBE_PORT, VRAM_BASE, VRAM_SIZE
+    board.video = None
+    if config == "lores":
+        video = LoresConsole()
+        board.attach(LORES_REG_PORT, LORES_STROBE_PORT, video)
+        board.attach_memory(VRAM_BASE, VRAM_BASE + VRAM_SIZE, video.vram)
+        board.video = video
     # floppy ports are not yet source-pinned [TBD disk milestone]: not attached
     # ONE Z8010 MMU selected by BOTH Special I/O port-lows 0xFC and
     # 0xF8 [S: Michal Pleban's emulator src/bus.c — docs/06 §10]

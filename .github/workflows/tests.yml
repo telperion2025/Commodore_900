@@ -19,11 +19,11 @@ jobs:
           python3 tests/run_all.py 2>&1 | tee runlog.txt
           echo "---- suite summary ----"
           grep -E "suite .* pass:|Z8001 test summary" runlog.txt
-          # The three real-ROM checks skip when the uncommitted boot
+          # The real-ROM checks skip when the uncommitted boot
           # EPROMs are absent (docs/07 §1): a fresh clone must show
-          # exactly 3 skips, never more.
+          # exactly 4 skips (2 board + 1 cio + 1 video), never more.
           total=$(grep -c "SKIP:" runlog.txt || true)
-          echo "skips: $total (expected 3 on a fresh clone)"
-          [ "$total" -le 3 ] || { echo "unexpected skips"; exit 1; }
+          echo "skips: $total (expected 4 on a fresh clone)"
+          [ "$total" -le 4 ] || { echo "unexpected skips"; exit 1; }
       - name: Differential oracle smoke run (MAME port)
         run: python3 tools/difftest.py --fuzz 500 --known-ok

@@ -100,6 +100,18 @@ MMU descriptor values written by `MMU_Video_Setup` (0x0d1c) [C]:
   `lores_setup` fills 0x720 words at 0x3A:0x0000 then LDIR-copies
   0x7D0 words (clearing VRAM through the window).
 
+> **Empirical correction (4b, boot-ROM write traces on the emulated
+> board):** with the lo-res probe answered, all lo-res console
+> traffic lands at PHYSICAL 0x370000-0x370FFF — the probe's own
+> segment — not in the 0x3A window (which stays zeroed through
+> boot). The console screen is 80x25 cells of 16-bit words (char
+> byte at even offset, attribute byte at odd; boot text uses attr
+> 0x20, blank fill char 0x07), exactly 4000 bytes. CRTC cursor
+> addresses (R14/R15) count 16-bit CELLS: 0xA0 = start of screen
+> row 2. The hi-res card's bitmap VRAM is at physical 0x3E0000:
+> scanlines are 128 bytes (1024 px), text rows are stamped by
+> HiResPutChar into 14-line boxes at VRAM +0x1200 + n*0x1000.
+
 Hi-res VRAM is also probed by the RAM check with separate error paths
 (hires_ram_error, serial_ram_error), implying 128 KB dedicated VRAM
 in a segment window beyond the main RAM segments [C].
@@ -164,9 +176,9 @@ All from the boot ROM disassembly, [C] = observed in ROM code:
 | 0x001D | W | diagnostic hex display / front panel | ram_error writes failing addr nibbles [C] |
 | 0x0051, 0x0057 | W | boot-time init strobes | 0x0c26–0x0c2e [C], role [TBD] |
 | 0x0205 | W | floppy controller command strobe | 0x3f0c [C] |
-| 0x0410 | W | VDC 8563 register select | lores_setup/cursor: reg# to 0x0410 [C] |
-| 0x0412 | W | VDC 8563 data | data to 0x0412 [C] |
-| 0x0418 | W | VDC 8563 update/strobe (0=setup, 0x28=post-char) | 0x422e/0x4272 [C] |
+| 0x0410 | R/W | console CRTC register select (read = status) | lores_setup/cursor: reg# to 0x0410 [C]; 4b: wired to the Crtc6545 model |
+| 0x0412 | R/W | console CRTC register data (R12-R17 read back) | data to 0x0412 [C]; ROM writes HD6845_PARAMS R0-R15 verbatim |
+| 0x0418 | W | console card strobe (0=setup, 0x28=post-init) | 0x422e/0x4272 [C], role beyond latching [TBD 4c] |
 | 0x0404 | W | hi-res video register | 0x2120 [C], role [TBD] |
 
 SCC console port block (3e/3f): the hardware decodes the Z80C30

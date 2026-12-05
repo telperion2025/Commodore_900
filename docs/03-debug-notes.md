@@ -99,6 +99,7 @@ Ring buffer of last 200 `(step, PC, R4, FCW)` tuples. Dumps trace when same PC s
 | `c900/cpu/_ops.py` | 411 translated instruction handlers |
 | `c900/machine.py` | Machine config, device wiring |
 | `c900/video/crtc6545.py` | MOS 6545-1 CRTC (register file + character-clock counters, 4a) |
+| `c900/video/lores.py` | Console card: CRTC ports + character VRAM at physical 0x370000 + screen renderer (4b) |
 | `c900/storage/hdc.py` | WD1003 HDD controller |
 | `c900/serial.py` | Keyboard/serial (returns '1'/'9' sequence) |
 | `c900/cli.py` | CLI with `--trace` flag |

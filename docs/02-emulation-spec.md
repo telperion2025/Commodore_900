@@ -147,8 +147,24 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
   *Gate met: `tests/test_crtc6545.py` (36 checks) in run_all.* Not
   yet wired into make_machine — the C900 server-console CRTC port
   addresses are [TBD 4b], where the model + renderer land.
-- 4b. Screen refresh from video RAM to framebuffer. *Gate: static
-  text renders.*
+- 4b. Screen refresh from video RAM to framebuffer. **DONE**
+  (2026-12-05): console card wired. `c900/video/lores.py`
+  (LoresConsole): CRTC at ports 0x0410 (register select, read =
+  status) / 0x0412 (data) / 0x0418 (strobe, 0x00 setup / 0x28
+  post-init, role [TBD 4c]) wired into the 4a Crtc6545 register
+  file — the boot ROM writes its own HD6845_PARAMS table R0-R15
+  through the ports verbatim; 16 KB character VRAM at physical
+  0x370000 (80x25 cells of char+attribute words, cursor R14/R15
+  in cell units) exposed via the new Board.attach_memory device
+  regions; `text()` renders the screen with geometry from the
+  CRTC (R1/R6/start address). `make_machine(config='lores')`.
+  *Gate met: real-ROM boot renders the banner, `Memory test:
+  1024K OK` and the CIO1 line from video RAM*
+  (tests/test_video_lores.py, 29 checks). Empirical pins from
+  boot traces: console VRAM at physical 0x370000 (NOT the 0x3A
+  window, which stays zeroed; docs/07 §3 corrected); hi-res
+  bitmap VRAM at 0x3E0000, 128-byte scanlines, text rows in
+  14-line boxes at +0x1200 + n*0x1000 [hi-res render TBD 4c].
 - 4c. H-19 terminal behaviours from the recovered kernel driver
   (cursor, scroll, attributes). *Gate: interactive console echoes
   keystrokes.*
@@ -200,5 +216,5 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
 - github.com/bsdphk/PyReveng3 (FDC RE)
 - bitsavers Z8000 CPU Technical Manual (Mar81)
 
-*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console). v1.6.1 (4a): the 6545-1 CRTC register model landed (c900/video/crtc6545.py + tests/test_crtc6545.py); docs/07's HD6845_PARAMS entry count corrected to 16.*
+*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console). v1.6.1 (4a): the 6545-1 CRTC register model landed (c900/video/crtc6545.py + tests/test_crtc6545.py); docs/07's HD6845_PARAMS entry count corrected to 16.* v1.7 (4b): console card wired — CRTC ports 0x0410/0x0412/0x0418 into the 4a model, character VRAM region at physical 0x370000 (empirically re-pinned; the 0x3A window is unused by the boot console), make_machine(config='lores'), screen renderer; gate met (banner renders from video RAM).*
 
