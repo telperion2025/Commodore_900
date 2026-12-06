@@ -263,7 +263,7 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
   [TBD]. Gate met (kernel messages on console).
 - 5c. `login:` prompt, shell session. **DONE (2026-12-06) — PROJECT SUCCESS GATE MET.** The interrupt machinery (the native core's level-sensitive VI line with per-vector PC slots, the CIO Tier-2 register file with CT3 100 Hz timer and keyboard Port A interrupt, the SCC Tier-3 model with Ch-B Rx interrupt, board priority keyboard > CT3 > SCC Rx > disk, and the disk vectored interrupt on vector 0x80) lets the kernel leave its 5b idle HALT: with the real Coherent Vol 1 image on the hires config the machine boots (park at pc 0x300fc2), init prints `load: kv: device busy` and drops to its single-user `# ` prompt; typing `/etc/getty` + Enter pages getty in and it writes the `Coherent login: ` banner — asserted as a byte-literal resident in physical RAM at 0x96aab (the write(4) ABI carries single chars in regs[12]; block writes are not capturable, docs/07 §15.7) — and typing `root` + Enter logs in, the post-login `# ` shell prompt arriving through single-char write(4)s (tests/test_login_shell.py, 7 checks; keyboard injection must respect the ISR's PACS-clear window — after each consumed key, settle before injecting the next). Known limitation: `/etc/load kv` returns EBUSY (SC 64 programs MMU descriptor port-lows 0x08FC/0x0CFC, select port 0x1FC), so unattended multi-user init is blocked [TBD].
 
-**Milestone 6 — graphics and the readable console (bite plan, 2026-12-06)**
+**Milestone 6 — graphics and the readable console (bite plan, 2026-12-06) — COMPLETE 2026-12-06 (v1.19/v1.20)**
 
 Milestone 6 as originally scoped (8563 lo-res + hi-res blitter) is partly
 absorbed by 4a-4c: the lo-res console and the hi-res bitmap model already
@@ -361,7 +361,12 @@ Coherent disks ever drive the color option?
   root-cause hunt (SC 64 programs MMU descriptor port-lows 0x08FC/
   0x0CFC, select port 0x1FC) is PROMOTED to a 6b blocker bite and comes
   first. *Gate: verdict recorded; if blocker, EBUSY root-caused and kv
-  load succeeds.*
+  load succeeds.* **DONE 2026-12-06 (v1.20, docs/07 §20.1): /etc/rc
+  does NOT load kv (the EBUSY is init's own startup step) and
+  interactive console use works WITHOUT kv (shell, ls, cat, getty
+  all render through the built-in kernel console driver across the
+  census session) — kv is NOT a 6b blocker; the EBUSY hunt is
+  demoted to an optional curiosity.**
 - 6b-2. Port census under real software. With the console readable
   (6-prep) and the shell live, run the recovered hi-res software — the
   "csoup"/"chicken" starfield demos if present on the disks (validation
@@ -371,14 +376,26 @@ Coherent disks ever drive the color option?
   ROM, role [TBD]) and any unknown ports; a blitter-shaped pattern
   (source/dest/extent + trigger) defines the Tier-1 interface.
   *Gate: port-census table in docs/07; blitter demand decided [C].*
+  **DONE 2026-12-06 (v1.20, docs/07 §20.2): census table recorded —
+  the only unknown-port traffic over boot + an interactive shell
+  session is 0x0205 (keyboard enable), the kernel's one-shot Z8030
+  Aux1/Aux2 init at 0x0300-0x03FF, and the ROM's two 0x0404 strobe
+  writes; ZERO unknown-port reads; the disks carry NO graphics
+  binaries (byte-scan: no csoup/chicken/blit anywhere) — NO
+  blitter-shaped pattern exists.**
 - 6b-3. Blitter Tier 1 model, ONLY if 6b-2 finds demand: a software
   bitblt on the 1024x800 bitmap behind the register shape observed,
   plus scroll/erase acceleration if the software uses it. *Gate: the
   starfield demo runs and renders correctly on the emulated screen.*
+  **RETIRED 2026-12-06 (v1.20): 6b-2 found no demand.**
 - 6b-4 (if 6b-2 finds NO demand): document the blitter as not exercised
   by surviving software, close Q4 as such, and re-scope the milestone-6
   gate to the demo/graphics paths that DO exist on the disks. *Gate:
-  Q4 closed with the evidence.*
+  Q4 closed with the evidence.* **DONE 2026-12-06 (v1.20, docs/07
+  §20.3): Q4 closed as NOT EXERCISED — no surviving software touches
+  any port beyond the documented set and no graphics binaries exist
+  on the disks; the milestone-6 gate re-scopes to the kernel console
+  path, decoded and asserted since 6-prep.**
 
 **Ordering.** 6-prep first (it feeds every later gate and upgrades the
 login-shell test), then 6a-1 and 6b-1 (both cheap traces/reads, can run in
@@ -402,7 +419,7 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
 | Q1 | Exact memory map and I/O port assignments | **Largely resolved 2026-12-05, milestone 3a — see docs/07-memory-map.md** (PHK PyReveng3 RE + boot ROM disassembly); remaining TBDs tracked there |
 | Q2 | Actual prototype clock rate (6 vs 10 MHz) | **RESOLVED 2026-12-06 [S — Hughes spec Rev 1.5: 6 MHz CPU, 24 MHz APU option]**; code default switched to 6 MHz (v1.18), 10 MHz kept as a flag |
 | Q3 | Floppy controller register interface | PyReveng3 CBM900 example |
-| Q4 | Hi-res blitter chipset and register interface | board-level RE; Tier 1 approximation may be permanent |
+| Q4 | Hi-res blitter chipset and register interface | **RESOLVED 2026-12-06 [C — 6b-2 census, docs/07 §20]: NOT EXERCISED by surviving software.** No graphics binaries exist on the surviving disks (byte-scan: no csoup/chicken), and a full boot + interactive shell session shows zero unknown-port reads and no blitter-shaped writes — the only non-device traffic is the keyboard-enable 0x0205, the kernel's one-shot Z8030 Aux1/Aux2 init (0x0300-0x03FF, Hughes-documented), and the ROM's two 0x0404 strobe writes. The hi-res card needs only its RAM window; the blitter is closed without a model. |
 | Q5 | 8563 vs 6545-1 across configs (lo-res vs server boot disks) | **RESOLVED 2026-12-06 [S — Hughes spec §2.1.4/§3.12 + C — 6a-1 census]: the 8563 is the option-C low-cost COLOR card at I/O 0x0180-0x01FF with bus-isolated VRAM; the 0x0410/12/18 console card is the option-B monochrome character display (6545-1, VRAM at physical 0x37). The surviving Coherent software NEVER touches the color option (full-boot census: zero genuine 8563-block events, docs/07 §19.2) — Q5 fully closed, 6a-3 retired.** |
 | Q6 | APU presence in shipped prototypes; Coherent usage | software archaeology |
 | Q7 | Server serial mux hardware (UART type, port count) | **Largely resolved 2026-12-06 [S — Hughes §2.1.1/§3.12]: two Z8030 SCC ports in the HiRes system, four in the character-mode system (Aux1-Aux4 Z8030s at 0x0300-0x037F, 0x0380-0x03FF, 0x0600-0x067F, 0x0680-0x06FF); LAN controller at 0x0700-0x07FF** |
@@ -426,3 +443,4 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
  *v1.17 (6-prep-c): the 22 fd-2 writes of the 5b boot are resolved — fd 2 is the console tty and the writes (steps 8.04M-8.06M) carry exactly `load: kv: device busy\n` one char per single-char write(4); the two later fd-2 writes are the `# ` prompt. No font data crosses the write path (font provenance is disk reads, docs/07 §18.3); item closed, docs/07 §15.6 updated.*
  *v1.18 (Q2 close-out): the code clock default switches to the 6 MHz prototype rate — c900/board.py gains the clock-domain constants (CPU_CLOCK_HZ 6 MHz [S: Hughes spec Rev 1.5], CPU_CLOCK_ANNOUNCED_HZ 10 MHz, APU_CLOCK_HZ 24 MHz) and Board.cpu_clock_hz; make_machine(cpu_clock_hz=...) and cli --cpu-clock (MHz, default 6.0) override it; Q2 fully resolved. Tier 1 note recorded: instruction budgets, the clock is metadata for reporting and the future Tier 2 scheduler. cli suite 3 → 6 checks; totals 686 checks / 15 suites ALL GREEN (fresh clone 609 pass, 77 skips).*
  *v1.19 (6a): the lo-res color-option census and attribute decode land — 6a-1: Vol1.Low.Res boots fully on the lores config to a multi-user `Coherent login:` prompt (new pin, docs/07 §19.1); a full-boot census of the 8563 block 0x0180-0x01FF finds ZERO genuine events (the 6,431 in-range cycles are all MMU Special-I/O at port-low 0xF8/0xFC — census filter recorded, §19.2), so the color option is never exercised by surviving software: 6a-3 RETIRED, Q5 fully closed. CRTC register-usage table recorded (ROM phase full HD6845_PARAMS setup; Coherent phase R14/R15 cursor-only, no reads, §19.3). 6a-2: the Coherent lo-res kernel writes cell words BYTE-SWAPPED vs the ROM console (char high, attr 0x07 low — §19.4) and uses attr 0x07 exclusively, so exact attribute bit meanings stay [S]/[TBD]; c900/video/lores.py gains byte-order auto-detection (cell_order), order-aware decoders (cells/console_text/render) and attr_flags() effect decoding (flash 0x80, reverse 0x40, underline 0x10, half-bright 0x08 [S]; observed 0x20/0x07 decode normal [C]). video suite 30 → 50 checks (15 synthetic attribute checks + a real-ROM-gated Coherent Low.Res boot gate); totals 706 checks / 15 suites ALL GREEN (fresh clone 624 pass, 82 skips).*
+ *v1.20 (6b, milestone 6 COMPLETE): the hi-res blitter census closes the fork with NO demand — 6b-1: /etc/rc does NOT load kv (the EBUSY is init's own step) and interactive console use works without kv (shell/ls/cat/getty render via the built-in kernel console driver all session), so kv is not a blocker and the EBUSY hunt is demoted to an optional curiosity; 6b-2: full-boot + interactive-session port census (every bus I/O cycle logged) — the only unknown-port traffic is 0x0205 (keyboard enable), the kernel's one-shot Z8030 Aux1/Aux2 init at 0x0300-0x03FF [S: Hughes §3.12, unmodelled] and the ROM's two 0x0404 strobe writes; zero unknown-port reads; the disks carry NO graphics binaries (byte-scan of Vol1.Hi.Res and Vol2: no csoup/chicken/blit; /bin is 40 utilities, /usr/bin empty, /drv holds hrtty only) — no blitter-shaped pattern exists; 6b-4 taken, 6b-3 retired: Q4 closed as NOT EXERCISED by surviving software (docs/07 §20). Milestone 6 gate re-scopes to the kernel console path (delivered 6-prep). No code changes: suite totals stay 706 checks / 15 suites ALL GREEN (fresh clone 624 pass, 82 skips).*

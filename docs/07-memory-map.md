@@ -1130,3 +1130,76 @@ renderer (c900/video/lores.py, 6a-2) therefore:
   underline, bit 3 (0x08) half-brightness; bits 0-2, 5 form a
   foreground shade field with no modelled effect [TBD]. The two
   observed attrs 0x20 and 0x07 decode as normal (no effects) [C].
+
+## 20. Milestone 6b — hi-res blitter census (2026-12-06, bites 6b-1 + 6b-2 + 6b-4)
+
+Method [C]: session script tools/blitter_census.py (session-only,
+house convention) boots the hi-res Vol 1 system with the real
+EPROMs, taps user-mode write(4) chars for the console transcript,
+loads the kernel font (§18) and decodes the screen after each
+typed command, and wraps EVERY bus I/O cycle logging
+(step, pc, rw, port, value). "Known device" = CIO1/CIO2
+(0x0000-0x00FF), SCC (0x0100-0x017F), lo-res CRTC (0x0410-0x0418),
+PDMAC (0x0500-0x05FF) and the MMU SIO pattern (port-low 0xF8/0xFC);
+everything else is census material.
+
+### 20.1 Bite 6b-1: the kv dependency verdict [C]
+
+`cat /etc/rc` at the single-user shell (decoded from the screen):
+
+    # cat /etc/rc
+    umask 022
+    rm -f /tmp/*
+    >/etc/mnttab
+    >/etc/utmp
+    /etc/swap&
+    rm -f /tmp/*
+    chmod 777 /tmp
+    /etc/update&
+    /etc/cron&
+    date >/dev/consolle
+
+(/etc/rc does NOT load kv — the `/etc/load kv` EBUSY is init's own
+startup step; note the disk's own typo `consolle`.) The kv failure
+only drops the system to the SINGLE-USER root shell; interactive
+console use does NOT need kv: the built-in kernel console driver
+renders the shell, ls, cat and getty output to the hi-res screen
+through the whole census session, with keyboard input live.
+**Verdict: kv is NOT a 6b blocker; the SC 64 EBUSY root-cause hunt
+is demoted to an optional curiosity.**
+
+### 20.2 Bite 6b-2: port census under real interactive software [C]
+
+Sessions: full boot (~8.66M steps, parks at the idle HALT) plus the
+interactive commands `cat /etc/rc`, `ls /bin`, `ls /`, `ls /usr`,
+`ls /usr/bin`, `ls /drv`, `ls /kit`, `ls /coherent`, `ls /dev`,
+`ls /etc` — tens of thousands of I/O cycles logged. Vol 2 was also
+boot-attempted (not bootable as root: ROM boot-failure park at pc
+0x00043a; and mixing hd=Vol1/floppy=Vol2 breaks the boot per the
+rootdev lesson), then byte-scanned directly.
+
+Directory findings [C]:
+- `/bin`: 40 utilities (arithmetic set: `[ bad build cat check
+  chgrp chmod chown cmp dcheck dd df diff du echo ed egrep file
+  find grep icheck kill lc ln llogin ls me mkdir mv od ps pwd rm
+  rmdir scat sh sync tty`) — NO graphics binaries.
+- `/usr/bin` EMPTY; `/usr` = bin include lib spool; `/drv` = hrtty
+  only; `/kit` = Hdproto cpsys etc hdproto rc; `/coherent` is a
+  file; `/` also has .profile dev etc f0 hdcoherent kit lib mnt tmp.
+- Byte-scan of BOTH disks (Vol1.Hi.Res and Vol2): zero occurrences
+  of `csoup`, `chicken`, `blit` — **the "csoup"/"chicken" starfield
+  demos do NOT exist on the surviving disks.**
+
+Port census table [C] — every unknown-port cycle over boot +
+interactive session (totals ~35k I/O cycles, 64 unknown):
+
+| Port(s) | Count | When / pc | Classification |
+| --- | --- | --- | --- |
+| 0x0205 | 6 w | step 577, pc 0x003f10 (ROM reset init), val 0x02 | keyboard enable [C — hrkey driver source, v1.14 re-pin] |
+| 0x0300-0x037F | ~30 w | step ~7.14M, pc 0x300c98, one-shot | Z8030 Aux1 SCC block, kernel aux-serial init [S — Hughes §3.12 Q7; unmodelled] |
+| 0x0380-0x03FF | ~30 w | same | Z8030 Aux2 SCC block [S — Hughes §3.12; unmodelled] |
+| 0x0404 | 2 w | step 51836, pc 0x002124, val 0xFF | house/video config register, written during the glyph console's first outputs [TBD role — NO blitter pattern] |
+| 0x0600-0x06FF (Aux3/4), 0x0700-0x07FF (LAN) | 0 | — | untouched |
+| unknown-port READS | 0 | — | — |
+
+The Aux writes are plain SCC register programming (WR4 x16-clock,
