@@ -642,9 +642,15 @@ V7-style where observed: 1 exit, 2 fork, 3 read, 4 write, 5 open,
   banner (the kernel's panic text "Life is cruel !!!" /
   "Panic: System trap type 11" DOES reach the SCC when debug
   instrumentation perturbs trap state, so the serial path still
-  works). The 22 earlier fd-2 writes (steps 8.04M-8.06M) touched
-  neither VRAM nor the SCC - destination unknown, presumably a
-  non-console fd of init; recheck later.
+  works). The 22 earlier fd-2 writes (steps 8.04M-8.06M) are RESOLVED
+  (6-prep-c, 2026-12-06): fd 2 IS the console tty — the 22
+  single-char write(4)s carry exactly `load: kv: device busy\n`
+  (one char each, regs[12]), rendering through the kernel console
+  driver into the bitmap at the then-current row (scrolled away
+  before the park; the §18 font decode reads what remains). The two
+  later fd-2 writes (steps 8.56M) are the `# ` prompt. No font data
+  crosses the write path: the font arrives on disk reads during
+  kernel init (§18.3 provenance). Item closed.
 - **Keyboard VI verified end-to-end.** The kernel's kbinit arms
   CIO1 Port A: PACS 0x40 (IE), MICR 0x94 (MIE), PAIV vector 8.
   Injecting a keypress sets PACS IP (0x60) and the board chain

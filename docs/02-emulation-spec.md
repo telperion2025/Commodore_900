@@ -304,7 +304,12 @@ sandbox, do the thing, run the gates, push, go home).
   disk): the 22 fd-2 writes from the 5b boot (steps 8.04M-8.06M,
   destination unknown, docs/07 §15.6) are re-checked with the font
   knowledge — if they carry font/console data, document; if not, close
-  the item.
+  the item. **CLOSED 2026-12-06 — they are init's console text: fd 2
+  is the console tty, the 22 writes are exactly `load: kv: device
+  busy\n` one char per write(4) (plus the two `# ` prompt writes at
+  8.56M, 24 fd-2 writes total); no font data crosses the write path
+  (the font arrives via disk reads, docs/07 §18.3). docs/07 §15.6
+  updated.***
 
 **6a — lo-res graphics (fork on whether Coherent targets the color option).**
 
@@ -409,3 +414,4 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
  *v1.14 (6a WIP, documentation): vintagecomputer.ca archive surveyed — Coherent console/keyboard driver source ingested as pins (0x0205 RE-PINNED as the keyboard enable port, not a floppy strobe; hrkey ISR: PADATA&0x7f + Port-C bit-2 break flag, PAIV vector 8 — all corroborating the Tier-2 CIO model), the async SCC line driver source (7a reference), the WD disk driver source (HR addresses, cousin reference), the C900 Floppy Specification identified as the Q3 primary document (GCR primary format), the S8000 three-MMU design recorded as HR-lineage context (not C900 wiring), and the Manuals/ Coherent 0.7.3 manual set + scanned display-card schematic (Q4 candidate, image reading needed) catalogued — docs/07 §17.*
  *v1.15 (6-prep-a): the kernel font is decoded — the Coherent bitmap console is an 85x32 grid of 12x25-px cells (glyph rows in the last 20 scanlines, ink = 0-bits on a 0xFF background, 16x25 solid-block cursor); the font table is 128 ASCII-indexed 50-byte entries of 25 BE words (screen cell = word >> 4; low nibble unrendered), observed at RAM 0xA3AE6 with disk provenance at image offset 0xC2916 (printable glyphs byte-identical); template-match decode recovers `# qwertyuiop asdfghjkl` exactly from raw VRAM — docs/07 §18, all [C]. 6-prep-b (second chargen in hires text() + screen-text login assertion) is the next bite.*
  *v1.16 (6-prep-b): the second chargen is wired into the hires renderer — c900/video/hires.py load_kernel_font() finds the kernel font table in physical RAM by structural signature scan (space entry blank, printable rows 20-24 zero, control slots hold code bytes; hint 0xA3AE6) and kernel_text() decodes the 85x32 grid by strict template match; tests/test_login_shell.py asserts the shell prompt, the /etc/getty echo, `Coherent login: `, `Coherent login: root` and the post-login prompt all from the decoded SCREEN bitmap — 677 → 683 checks across 15 suites, ALL GREEN (fresh clone 606 pass, 77 real-ROM-gated skips).*
+ *v1.17 (6-prep-c): the 22 fd-2 writes of the 5b boot are resolved — fd 2 is the console tty and the writes (steps 8.04M-8.06M) carry exactly `load: kv: device busy\n` one char per single-char write(4); the two later fd-2 writes are the `# ` prompt. No font data crosses the write path (font provenance is disk reads, docs/07 §18.3); item closed, docs/07 §15.6 updated.*
