@@ -47,7 +47,6 @@ House conventions: Python stdlib only; [C]/[S]/[TBD] per docs/07.
 SCC_BASE = 0x0100           # device block base [S: bus.c]
 SCC_REG_LO = 0x0101         # channel B RR0/WR0 (the console) [S: bus.c]
 SCC_REG_HI = 0x013F         # channel A register 0xF [C]
-
 RR0_IDLE = 0x6C             # Tx empty | all sent | DCD | CTS [S: bus.c]
 RX_READY = 0x01             # RR0 bit 0: character available [S: bus.c]
 RR1_IDLE = 0x01             # all sent, no errors [S: bus.c]
@@ -74,9 +73,20 @@ class _SCCChan:
 
 class SccConsole:
     """Z8030 SCC, Tier 3: channel-B console with the real register
-    semantics and the Rx-interrupt model."""
+    semantics and the Rx-interrupt model.
 
-    def __init__(self):
+    7a-2: the SAME Z8030 register law serves the Aux SCC chips —
+    the Coherent kernel programs the Aux blocks (0x0300-0x037F
+    Aux1, 0x0380-0x03FF Aux2; 0x0600/0x0680 Aux3/4 per the Hughes
+    spec) with the identical AD4:AD1 register / AD5 channel decode
+    and a one-shot init sequence [C — 7a-1 boot census, docs/07
+    §21], so the model takes a configurable port-block base and
+    instantiates per chip."""
+
+    def __init__(self, base=SCC_BASE):
+        if (base & 0x7F) or base > 0xFF80:
+            raise ValueError('bad SCC base 0x%04x' % base)
+        self.base = base
         self.ch = [_SCCChan(), _SCCChan()]   # [0]=B console, [1]=A
         self.output = bytearray()             # transmitted bytes (the
                                               # console transcript)
@@ -107,8 +117,11 @@ class SccConsole:
     # ------------------------------------------------ internals
 
     def _reg(self, addr):
-        """(chan, addrReg) for a port in the SCC block, else None."""
-        if (addr & 0xFF80) != SCC_BASE:
+        """(chan, addrReg) for a port in this SCC's block, else
+        None. Block = base .. base+0x7F [C — the Aux init writes
+        land in the same-shaped blocks at 0x0300/0x0380,
+        docs/07 §21]."""
+        if (addr & ~0x7F) != self.base:
             return None
         return ((addr >> 5) & 1, (addr >> 1) & 0x0F)
 

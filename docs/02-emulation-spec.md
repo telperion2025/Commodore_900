@@ -404,7 +404,28 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
 
 **Milestone 7 — full server config**
 
-- 7a. Serial terminal mux.
+- 7a. Serial terminal mux. **Bite plan (v1.21):**
+  - 7a-1. Aux census: boot the server config (no video) with the
+    Vol 1 image and log every I/O cycle in 0x0200-0x07FF; pin the
+    Aux Z8030 port law, init sequence and read behaviour.
+    *Gate: census table + register-init pin in docs/07 [C].*
+    **DONE 2026-12-06 (docs/07 §21.1): the SERVER config boots
+    Coherent fully (park 0x300fc2 + single-user shell, no video
+    card); Aux1/Aux2 carry the same Z8030 decode as the main SCC,
+    one-shot init at pc 0x300c98, vectors 0x20/0x30, int-on-next-Rx
+    armed, zero aux reads ever; Aux3/4 + LAN untouched.**
+  - 7a-2. Aux Z8030 model: SccConsole gains a port-block base;
+    machine attaches Aux1+Aux2 (hires/server) + Aux3/Aux4 (lores,
+    Hughes §3.12), SIO port-lows kept clear. *Gate: tests assert
+    the register law, wiring and the kernel init landing verbatim.*
+    **DONE 2026-12-06 (docs/07 §21.2, tests/test_aux_scc.py).**
+  - 7a-3. The terminal gate: launch a getty/line-discipline on an
+    Aux line from the single-user shell, inject serial input
+    (board.aux_sccs[i].send()) through the kernel's line driver,
+    and log in on the second terminal. Includes: where the aux Rx
+    interrupt enables get set (the init leaves WR9 MIE clear), and
+    where the server-config console output physically goes.
+    *Gate: a login from a second emulated terminal [C].*
 - 7b. WD1003 HDD polling model + image container (if not already
   delivered at 5a).
 
@@ -422,7 +443,7 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
 | Q4 | Hi-res blitter chipset and register interface | **RESOLVED 2026-12-06 [C — 6b-2 census, docs/07 §20]: NOT EXERCISED by surviving software.** No graphics binaries exist on the surviving disks (byte-scan: no csoup/chicken), and a full boot + interactive shell session shows zero unknown-port reads and no blitter-shaped writes — the only non-device traffic is the keyboard-enable 0x0205, the kernel's one-shot Z8030 Aux1/Aux2 init (0x0300-0x03FF, Hughes-documented), and the ROM's two 0x0404 strobe writes. The hi-res card needs only its RAM window; the blitter is closed without a model. |
 | Q5 | 8563 vs 6545-1 across configs (lo-res vs server boot disks) | **RESOLVED 2026-12-06 [S — Hughes spec §2.1.4/§3.12 + C — 6a-1 census]: the 8563 is the option-C low-cost COLOR card at I/O 0x0180-0x01FF with bus-isolated VRAM; the 0x0410/12/18 console card is the option-B monochrome character display (6545-1, VRAM at physical 0x37). The surviving Coherent software NEVER touches the color option (full-boot census: zero genuine 8563-block events, docs/07 §19.2) — Q5 fully closed, 6a-3 retired.** |
 | Q6 | APU presence in shipped prototypes; Coherent usage | software archaeology |
-| Q7 | Server serial mux hardware (UART type, port count) | **Largely resolved 2026-12-06 [S — Hughes §2.1.1/§3.12]: two Z8030 SCC ports in the HiRes system, four in the character-mode system (Aux1-Aux4 Z8030s at 0x0300-0x037F, 0x0380-0x03FF, 0x0600-0x067F, 0x0680-0x06FF); LAN controller at 0x0700-0x07FF** |
+| Q7 | Server serial mux hardware (UART type, port count) | **RESOLVED 2026-12-06 [S — Hughes §2.1.1/§3.12 + C — 7a-1 census, docs/07 §21]: Z8030 Aux SCCs at 0x0300-0x037F (Aux1) and 0x0380-0x03FF (Aux2) — both programmed by the kernel on hires AND server boots, same register decode as the main SCC, vectors 0x20/0x30 — plus Aux3/Aux4 at 0x0600/0x0680 in character-mode systems [S]; LAN at 0x0700-0x07FF untouched by surviving software. Aux chips modelled (7a-2); the terminal login gate is 7a-3.** |
 
 ## 6. Sources
 
@@ -444,3 +465,4 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
  *v1.18 (Q2 close-out): the code clock default switches to the 6 MHz prototype rate — c900/board.py gains the clock-domain constants (CPU_CLOCK_HZ 6 MHz [S: Hughes spec Rev 1.5], CPU_CLOCK_ANNOUNCED_HZ 10 MHz, APU_CLOCK_HZ 24 MHz) and Board.cpu_clock_hz; make_machine(cpu_clock_hz=...) and cli --cpu-clock (MHz, default 6.0) override it; Q2 fully resolved. Tier 1 note recorded: instruction budgets, the clock is metadata for reporting and the future Tier 2 scheduler. cli suite 3 → 6 checks; totals 686 checks / 15 suites ALL GREEN (fresh clone 609 pass, 77 skips).*
  *v1.19 (6a): the lo-res color-option census and attribute decode land — 6a-1: Vol1.Low.Res boots fully on the lores config to a multi-user `Coherent login:` prompt (new pin, docs/07 §19.1); a full-boot census of the 8563 block 0x0180-0x01FF finds ZERO genuine events (the 6,431 in-range cycles are all MMU Special-I/O at port-low 0xF8/0xFC — census filter recorded, §19.2), so the color option is never exercised by surviving software: 6a-3 RETIRED, Q5 fully closed. CRTC register-usage table recorded (ROM phase full HD6845_PARAMS setup; Coherent phase R14/R15 cursor-only, no reads, §19.3). 6a-2: the Coherent lo-res kernel writes cell words BYTE-SWAPPED vs the ROM console (char high, attr 0x07 low — §19.4) and uses attr 0x07 exclusively, so exact attribute bit meanings stay [S]/[TBD]; c900/video/lores.py gains byte-order auto-detection (cell_order), order-aware decoders (cells/console_text/render) and attr_flags() effect decoding (flash 0x80, reverse 0x40, underline 0x10, half-bright 0x08 [S]; observed 0x20/0x07 decode normal [C]). video suite 30 → 50 checks (15 synthetic attribute checks + a real-ROM-gated Coherent Low.Res boot gate); totals 706 checks / 15 suites ALL GREEN (fresh clone 624 pass, 82 skips).*
  *v1.20 (6b, milestone 6 COMPLETE): the hi-res blitter census closes the fork with NO demand — 6b-1: /etc/rc does NOT load kv (the EBUSY is init's own step) and interactive console use works without kv (shell/ls/cat/getty render via the built-in kernel console driver all session), so kv is not a blocker and the EBUSY hunt is demoted to an optional curiosity; 6b-2: full-boot + interactive-session port census (every bus I/O cycle logged) — the only unknown-port traffic is 0x0205 (keyboard enable), the kernel's one-shot Z8030 Aux1/Aux2 init at 0x0300-0x03FF [S: Hughes §3.12, unmodelled] and the ROM's two 0x0404 strobe writes; zero unknown-port reads; the disks carry NO graphics binaries (byte-scan of Vol1.Hi.Res and Vol2: no csoup/chicken/blit; /bin is 40 utilities, /usr/bin empty, /drv holds hrtty only) — no blitter-shaped pattern exists; 6b-4 taken, 6b-3 retired: Q4 closed as NOT EXERCISED by surviving software (docs/07 §20). Milestone 6 gate re-scopes to the kernel console path (delivered 6-prep). No code changes: suite totals stay 706 checks / 15 suites ALL GREEN (fresh clone 624 pass, 82 skips).*
+ *v1.21 (7a-1 + 7a-2): the terminal-mux chips land — NEW PIN: the bare SERVER config boots Coherent fully (idle park + init's kv failure + single-user `# ` shell on the write(4) console, no video card attached); the Aux census pins the terminal port law: Aux1 (0x0300-0x037F) and Aux2 (0x0380-0x03FF) are Z8030s driven with the SAME decode as the main SCC (chan = AD5, reg = AD4:AD1), one-shot init at pc 0x300c98 (~step 7.14M) identical on hires/server, interrupt vectors 0x20/0x30, int-on-next-Rx armed but WR9 MIE left clear, and ZERO aux reads ever; Aux3/4 (0x0600/0x0680) and LAN (0x0700) untouched. Landed: SccConsole gains a port-block base (one Z8030 register law, many chips) and make_machine attaches the Aux chips (Aux1+Aux2 on hires/server, + Aux3/4 on lores [S: Hughes §3.12]; blocks attached AROUND the MMU SIO port-lows 0x03F8/0x03FC so Special I/O still wins; board.aux_sccs = harness injection point). New suite tests/test_aux_scc.py (32 checks: register law, wiring + MMU shadow, Rx injection, and a real-ROM-gated SERVER-config boot asserting the census init body landing verbatim in the aux register files); cio suite 55 → 56 (aux attach pin). Totals 739 checks / 16 suites ALL GREEN (fresh clone 645 pass, 94 skips). Remaining 7a: 7a-3, the terminal login gate (getty on an Aux line + serial input injection).*

@@ -29,6 +29,7 @@ SUITES = [
     ('trap-ack', 'test_trap_ack.py'),
     ('boot-coherent', 'test_boot_coherent.py'),
     ('login-shell', 'test_login_shell.py'),
+    ('aux-scc', 'test_aux_scc.py'),
     ('cli', 'test_cli.py'),
 ]
 

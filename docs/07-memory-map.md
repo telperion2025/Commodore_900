@@ -1220,3 +1220,76 @@ hi-res card needs only its RAM window (plus the 0x0404 strobe,
 role TBD). 6b-3 (blitter model) is retired.** Milestone 6 gate
 re-scope: the graphics path that DOES exist — the kernel console —
 is decoded and asserted since 6-prep (§18).
+
+## 21. Milestone 7a — the Aux Z8030 terminal-mux chips pinned and modelled (2026-12-06, bites 7a-1 + 7a-2)
+
+### 21.1 Bite 7a-1: the Aux census [C]
+
+Method: session script tools/aux_census.py (session-only, house
+convention) boots the real Vol 1 system and logs EVERY bus I/O
+cycle in 0x0200-0x07FF (writes AND reads) with
+(step, pc, rw, port, value), on the hires AND the server config.
+
+**New pin — the SERVER config boots Coherent fully**: same
+chain-load, same idle park at pc 0x300fc2 (~8.5M steps), init's
+`load: kv: device busy` and the single-user `# ` shell prompt all
+arrive on the write(4) console tap — with NO video card attached.
+The milestone-7 target machine (serial console + terminal mux) is
+alive.
+
+**The Aux port law [C]**: the kernel programs Aux1 (block
+0x0300-0x037F) and Aux2 (0x0380-0x03FF) with the SAME Z8030
+register decode as the main SCC — chan = AD5 ((port>>5)&1),
+reg = AD4:AD1 ((port>>1)&0x0F) — one-shot at step ~7.14M, all at
+pc 0x300c98 (the kernel's serial driver init), IDENTICALLY on the
+hires and server configs, and NEVER reads them afterwards (zero
+aux reads in the entire boot; zero traffic after the init).
+
+Per-chip sequence (both channels of both chips, byte-for-byte [C]):
+
+| Write | Register | Value | Reading [S: Z8030, decode TBD-verified] |
+| --- | --- | --- | --- |
+| WR9 (chip, chB port) | 9 | 0xC1 | reset + vector-includes-status |
+| WR2 (chip) | 2 | 0x20 (Aux1) / 0x30 (Aux2) | interrupt vector base |
+| WR4 | 4 | 0x4C | x16 clock, 2 stop bits, no parity |
+| WR3 | 3 | 0xC0 | Rx 8 bits (enable comes later) |
+| WR5 | 5 | 0x60 | Tx 8 bits |
+| WR10 | 10 | 0x00 | NRZ |
+| WR11 | 11 | 0x56 | Tx/Rx clocked from the baud generator |
+| WR12/13 | 12/13 | 0x11 / 0x00 | BRG time constant 17 (baud [TBD]) |
+| WR14 | 14 | 0x03 | BRG enable |
+| WR3 (again) | 3 | 0xC1 | Rx ENABLE + 8 bits |
+| WR5 (again) | 5 | 0x68 | Tx 8 bits + RTS |
+| WR15 | 15 | 0x00 | external/status ints off |
+| WR0 (x2) | 0 | 0x10 | command 2: enable interrupt on next Rx |
+
+So the kernel ARMS all four terminal lines (both channels of both
+chips) and waits: interrupt vectors 0x20/0x30, int-on-next-Rx
+command, but WR9's master-interrupt bit is left clear in the
+init pass [C] — the aux lines presumably get their interrupt
+enables when a getty/line-discipline opens them (7a-3 empirical
+step).
+
+0x0600-0x06FF (Aux3/4) and 0x0700-0x07FF (LAN): ZERO traffic in
+every boot [C].
+
+### 21.2 Bite 7a-2: the model [C]
+
+c900/serial.py: SccConsole now takes a port-block BASE (default
+0x0100) — one Z8030 register law, many chips. c900/machine.py
+attaches the Aux chips: Aux1+Aux2 on the hires AND server configs
+(the kernel programs them on both [C]), plus Aux3+Aux4
+(0x0600-0x0680/0x0680-0x06FF) on lores [S — Hughes spec §3.12:
+four Aux SCCs in character-mode systems]. Blocks that contain the
+MMU SIO port-lows (0x03F8/0x03FC inside Aux2's, 0x06F8/0x06FC
+inside Aux4's — the (cmd<<8)|F8/FC overlap of §19.2) are attached
+AROUND those two ports so Special I/O still wins.
+
+board.aux_sccs is the harness injection point (aux.send() delivers
+a received character to a terminal line).
+
+Gated test (tests/test_aux_scc.py): the server-config boot parks
+at the idle HALT with the single-user shell, and the census init
+body lands VERBATIM in our aux register files (WR3/4/5/10/11/12/
+13/14/15 per channel, WR2 = 0x20/0x30, WR9 = 0xC1) — plus the
+synthetic register-law, wiring, MMU-shadow and Rx-injection checks.

@@ -99,6 +99,33 @@ def make_machine(config="server", ram_kb=1024, boot_roms=None,
     for lo, hi in CIO2_RANGES:
         board.attach(lo, hi, cio_u66)
     board.keyboard = cio_u78         # harness key injection point
+    # Aux Z8030 SCC chips (milestone 7a-2): the terminal-mux serial
+    # ports. Port law [C — 7a-1 boot census, docs/07 §21]: the kernel
+    # programs Aux1 (0x0300-0x037F) and Aux2 (0x0380-0x03FF) with the
+    # SAME register decode as the main SCC (chan = AD5, reg =
+    # AD4:AD1), one-shot at boot, vectors 0x20/0x30, and never reads
+    # them afterwards. Aux3/Aux4 (0x0600-0x067F / 0x0680-0x06FF)
+    # exist in character-mode systems [S — Hughes spec §3.12].
+    # Chips whose block contains the MMU SIO port-lows (base & 0x80:
+    # 0x03F8/0x03FC, 0x06F8/0x06FC = (cmd<<8)|F8/FC with cmd 03/06)
+    # are attached AROUND those two ports so Special I/O still wins
+    # (on real hardware Special I/O is a separate bus cycle).
+    if config in ("hires", "server"):
+        aux_bases = (0x0300, 0x0380)
+    elif config == "lores":
+        aux_bases = (0x0300, 0x0380, 0x0600, 0x0680)
+    else:
+        aux_bases = ()
+    board.aux_sccs = []
+    for _base in aux_bases:
+        aux = SccConsole(base=_base)
+        if _base & 0x80:
+            board.attach(_base, _base + 0x77, aux)
+            board.attach(_base + 0x79, _base + 0x7B, aux)
+            board.attach(_base + 0x7D, _base + 0x7F, aux)
+        else:
+            board.attach(_base, _base + 0x7F, aux)
+        board.aux_sccs.append(aux)
     board.scc_console = serial
     # console video card (milestone 4b): CRTC ports 0x0410-0x0418 and
     # 16 KB character VRAM at physical 0x370000 [C — boot-ROM traces].

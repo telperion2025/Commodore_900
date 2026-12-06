@@ -277,7 +277,16 @@ def test_machine_wiring():
     scc = [dev for (lo, hi), dev in bus.devices.items()
            if isinstance(dev, SccConsole)]
     check('the SCC console is attached at its port block',
-          len(scc) == 1 and scc[0] is board.scc_console)
+          len(scc) >= 1 and scc[0] is board.scc_console
+          and bus.devices.get((0x0100, 0x017F)) is board.scc_console)
+    # 7a-2: the same-register-law Aux Z8030s ride along, one per
+    # documented Aux block (server config: Aux1 + Aux2; Aux2 spans
+    # three bus ranges — its block is attached AROUND the MMU SIO
+    # port-lows 0x03F8/0x03FC)
+    check('Aux Z8030 chips attached on the server config',
+          sorted(set(d.base for d in scc)) == [0x100, 0x300, 0x380]
+          and [a.base for a in board.aux_sccs] == [0x0300, 0x0380],
+          str([hex(d.base) for d in scc]))
 
 
 def test_real_rom_gate():
