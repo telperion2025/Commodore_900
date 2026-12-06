@@ -12,15 +12,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: pack
         run: |
-          mkdir -p out
-          gzip -9 -k assets/Coherent.0.7.3.Vol2.bin -c > out/vol2.bin.gz
-          gzip -9 -k assets/Coherent.0.7.3.Vol1.Low.Res.bin -c > out/vol1low.bin.gz
-          ls -la out
+          tar --exclude=assets -czf code.tar.gz .
+          tar -czf assets.tar.gz assets
+          ls -la *.tar.gz
       - name: push media-chunks
         run: |
-          cd out
-          git init -q
+          git init -q repo
+          cd repo
           git config user.name "chunk-bot" && git config user.email "bot@users.noreply.github.com"
           git checkout -q -b media-chunks
-          git add -A && git commit -qm "vol2 + vol1low gz"
+          cp ../code.tar.gz ../assets.tar.gz .
+          git add -A && git commit -qm "repo tarballs"
           git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" media-chunks
