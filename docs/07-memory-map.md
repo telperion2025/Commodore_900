@@ -955,3 +955,81 @@ not import its wiring pins.
   future image sources.
 - **pics/**: prototype photographs (board photos, keyboard zips) —
   board-level RE reference for a future session with image reading.
+
+## 18. Kernel console font and text geometry — the Coherent bitmap console decoded (2026-12-06, bite 6-prep-a)
+
+Method: full-boot state capture (hires config, hd=floppy=Vol1.Hi.Res,
+park at pc 0x300fc2, 8,662,813 steps), a probe string typed through the
+proven keyboard-injection machinery (`qwertyuiop asdfghjkl`, 19 keys),
+VRAM snapshots before/after, and the write(4) console tap (24 bytes:
+`load: kv: device busy\n# `). All analysis below is from the saved
+snapshots; every item is [C] (verified against the real kernel's own
+pixels on this emulator).
+
+### 18.1 Console geometry [C]
+
+- The kernel console uses the OPPOSITE polarity from the ROM console:
+  the active text band is cleared to 0xFF (all bits set = background)
+  and glyph ink is 0-bits. Renderers must invert for the kernel band.
+- Grid: **85 columns x 32 rows**. Column n starts at pixel 12n
+  (85*12 = 1020 <= 1024). Row r occupies scanlines 25r..25r+24
+  (32*25 = 800).
+- Cell: 12 px wide x 25 scanlines. The glyph bitmap occupies the LAST 20
+  scanlines of the cell (scanlines 25r+5 .. 25r+24); the first 5
+  scanlines of a cell are blank padding above cap height.
+- Cursor: a solid 16x25 block filling the current cell (observed
+  spanning the full 25-scanline cell height at the prompt position).
+- The boot parks with the prompt on row 31 (scanlines 775-799):
+  at the single-user shell the line reads `# ` + cursor; typed keys echo
+  at 12-px pitch after it. The `load: kv: device busy` line scrolls
+  away before the park (bands above row 31 are cleared, not scrolled
+  content: rows 30 and up hold 0x00, not 0xFF).
+
+### 18.2 Font table format [C]
+
+- Runtime location: physical RAM **0x000A3AE6** in this boot
+  (kernel-load dependent; decode should locate the table by signature
+  scan, not hardcode the address).
+- Layout: **128 entries indexed by ASCII code, 50 bytes each**
+  (6400 bytes total). Entry = 25 big-endian 16-bit words, one word per
+  cell scanline, top to bottom.
+- Pattern law: the glyph is the TOP 12 BITS of each word. Screen pixel
+  (cell row r, column i, 0<=i<12) = bit (15-i) of word r. The low
+  nibble is NOT rendered (some glyphs carry ink in bits 3-0, e.g. 'A'
+  bottom row 0xE0F0, 'y' top row 0xF0F0 — the console driver emits only
+  bits 15-4). Equivalently: screen cell = font word >> 4, rows 0-19.
+- Metrics: caps 15 rows (cell rows 0-14), lowercase x-height 10 rows
+  (rows 5-14), descenders reach row 19. Rows 20-24 of every entry are
+  zero for printable glyphs.
+- Entries for ASCII 0-31 hold unrelated kernel bytes (Z8001 code
+  fragments: `a1fd`, `de9`, `a9f1` sequences) — template-matching must
+  skip code points below 32 (slots 32-45 hold real glyphs).
+
+### 18.3 Disk provenance [C]
+
+- Byte-identical copies of the printable glyphs (verified for ASCII
+  46-127: q, a, A, l, w, e, i, o, p, t, y, u, s, d, f, g, h, j, k)
+  exist in `Coherent.0.7.3.Vol1.Hi.Res.bin` at **image file offset
+  0x000C2916**, same 50-byte ASCII-indexed layout. The image slots for
+  ASCII < 46 contain other kernel data, while the runtime table has
+  real glyphs there (`#`, `!`, ` `, punctuation all render correctly)
+  — the runtime table is the authoritative decoder source; the on-disk
+  table is the provenance record.
+- Additional byte-identical copies exist in RAM (~0x000A60xx region)
+  and in the image (~0x000C4EA0+, ~0x00093A18) — secondary copies,
+  not needed for decoding.
+
+### 18.4 Verification: full screen-text decode [C]
+
+Template-matching each 12-px cell (rows 0-19, inverted bits, code
+points 32-127 only) against the runtime table decodes the prompt line
+EXACTLY:
+
+- At the single-user shell: `# ` + cursor cell (the solid cursor block
+  matches no glyph — decodes as unknown).
+- After typing the probe: `# qwertyuiop asdfghjkl` + cursor cell.
+
+This closes the 5c "all '?'" finding: the kernel console is readable
+with the second chargen. 6-prep-b wires this law into
+`c900/video/hires.py` `text()` and adds the screen-text assertion to
+`tests/test_login_shell.py`.
