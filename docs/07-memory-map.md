@@ -659,3 +659,76 @@ V7-style where observed: 1 exit, 2 fork, 3 read, 4 write, 5 open,
   sets trap_req and diverges the boot into the panic above);
   instrument via _xlate/physical copies or save/restore all trap
   state around the probe.
+
+### 15.7 Login flow traced end to end (5c WIP, bite B/C/D)
+
+All findings below verified by live boots this session (config 'hires',
+boot ROMs L+H, **hd AND floppy both = Vol1.Hi.Res** per the rootdev fix).
+
+**Console text capture (new instrument).** User-mode SC traps
+(trap_req==3, !sys_mode(), number = trap_op_word & 0xFF) can be tapped by
+wrapping _deliver_trap (it is called with no args at the step boundary;
+the wrapper must accept *args). For write(4) syscalls: fd = regs[1], and
+for the Coherent tty drivers' single-char writes the character being
+written sits in **regs[12]** (true for every char-at-a-time write
+observed; block writes need the buffer-pointer ABI, still unresolved).
+Never call the MMU's translate()/_xlate speculatively from such a hook:
+it has side effects (REF/CHG descriptor bits, sticky segment traps) and
+silently diverges the boot. Captured boot console text: 'load: kv:
+device busy' + newline + '# '. The kernel console text ('#' prompts,
+error messages) renders to video; the SCC carries only the boot banner.
+
+**Why init stops before /etc/ttys.** /etc/init flow (strings + trace):
+run /bin/sh with /etc/rc, then /etc/load kv (keyboard/video console
+driver), then read /etc/ttys and spawn /etc/getty per enabled line. On
+our boot the load step fails: load prints 'load: kv: device busy'
+(EBUSY from its second SC 64 syscall; the SC 64 handler programs MMU
+descriptor port-lows 0x08FC/0x0CFC, with port 0x1FC as select) and init
+drops into a single-user root shell on the console (PS1='# ' comes from
+init's own environment). /etc/ttys is never read (no tty50/Pconsole
+bytes ever appear in the block cache). Root-causing that EBUSY is the
+remaining 5c investigation item. Note the disk image also ships ttys
+with '0Pconsole' (console getty disabled); patching a floppy copy to
+'1Pconsole' changes nothing until init survives the load step.
+
+**The single-user shell is fully interactive.** Keyboard scan codes
+(CIO1 port-A VI, vector 8) type into it: 'Can't find <cmd>' + newline +
+'# ' for a missing command, and /bin/ls runs end to end (exec(11),
+open(5), reads, one buffered write(4), exit(1), prompt reprints). The
+ls output write is a block write the r12 capture misses; the syscall
+trace confirms the round trip.
+
+**Full login flow proven by hand-driving getty.** From the shell,
+typing '/etc/getty' + Enter (fork(2)+exec(11)) starts getty on the
+console; getty's first write(2) syscall page-ins its literal
+newline-cr-bel-'Coherent login: ' (a RAM diff across the syscall shows
+the literal's page loading during the copy: the login prompt is on
+screen). Typing 'root' + Enter then runs the getty to login to shell
+chain (/etc/passwd root has an empty password; login execs the shell)
+and the console shows the post-login '# ' prompt via write(4) syscalls
+(r12 = '#', ' '). So login prompt, name entry and shell session all
+work with the authentic binaries; only the unattended multi-user init
+path is blocked by the kv load failure above.
+
+**Keyboard scan codes (ktab at RAM 0x17f2a7 live copy; ROM copy
+0x76a9).** Layout confirmed by live echo: 0x02-0x0d '1234567890-=',
+0x10-0x1b 'qwertyuiop[]', 0x1c Enter, 0x1e-0x28 "asdfghjkl;'" (backtick
+at 0x29), 0x2b backslash, 0x2c-0x35 'zxcvbnm,./', 0x36 '*'. Verified
+live: '/'=0x35, 'c'=0x2e, 'y'=0x15 (the previous session's row-3
+guesses were shifted and typed '.etx.gettp' instead of '/etc/getty').
+
+**Coherent filesystem reader (offline, for inspecting Vol1).** Dir
+entries: 16 bytes (u16 inode LE + 14-byte name). Inode table starts at
+block 2, **64-byte inodes, 1-based**; mode u16 LE at 0, nlink at 2, uid
+at 4, gid at 6, size **u16 LE at 10**; block numbers 16-bit LE in
+3-byte-stride slots starting at byte 13 (slots 0-9 direct, **slot 10 =
+indirect block pointer**); indirect entries are **u32 LE at offset 2,
+stride 4**. 512-byte blocks. /etc/rc (inode 92) and /etc/ttys (99)
+extracted with this reader; /etc/getty (83) contains the string
+'Coherent login: '; /etc/passwd (94) has root with an empty password.
+
+**Sandbox resets:** this session lost /home/user/c900work twice; the
+rebuild recipe (extract the code and assets tars from
+/home/user/tool-results, copy and rename the two boot ROMs, overlay the
+5c module files from the run_typescript JSON map) was re-executed
+successfully both times.
