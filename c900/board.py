@@ -29,6 +29,17 @@ OPEN_BUS = 0xFF           # no responder: reads return 0xFF [S]
 ROM_DATA_END = 0x7816     # end of the ROM's data area (copy_dataseg)
 FIRST_RAM_SEG = 8         # main RAM starts at physical segment 8 [S]
 
+# clock domains [S: Hughes System Hardware Specification Rev 1.5
+# (3/22/85): 6 MHz CPU; 24 MHz APU option "available early 86"].
+# Tier 1 note: the emulator runs on instruction budgets, not cycles;
+# these constants are the board's clock-domain metadata (exposed for
+# reporting and the future Tier 2 cycle scheduler), with the 6 MHz
+# prototype default and the announce-era 10 MHz available as a flag
+# (cli --cpu-clock, machine.make_machine(cpu_clock_hz=...)).
+CPU_CLOCK_HZ = 6_000_000  # prototype default [S: Hughes spec]
+CPU_CLOCK_ANNOUNCED_HZ = 10_000_000  # announce-era rate [C: docs/02 §1.1]
+APU_CLOCK_HZ = 24_000_000  # Z8070 APU option, absent in minimum config
+
 
 class PhysicalMemory(bytearray):
     """Flat 8 MB memory with a presence model.
@@ -93,9 +104,11 @@ class PhysicalMemory(bytearray):
 
 
 class Board:
-    def __init__(self, cpu, bus):
+    def __init__(self, cpu, bus, cpu_clock_hz=CPU_CLOCK_HZ):
         self.cpu = cpu
         self.bus = bus
+        self.cpu_clock_hz = (CPU_CLOCK_HZ if cpu_clock_hz is None
+                            else cpu_clock_hz)  # clock metadata (Tier 1)
         self.ram_kb = 1024             # real machines: 1 MB [S: bus.c]
         self.mmus = []                 # (mmu, port_low, name), attach order
         self.segtrap_log = []           # (mmu_name, ack_word) per delivery

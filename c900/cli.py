@@ -29,12 +29,17 @@ def main():
                     help="enable loop detection trace")
     ap.add_argument("--console", action="store_true",
                     help="print SCC console output when the run ends")
+    ap.add_argument("--cpu-clock", type=float, default=6.0, metavar="MHZ",
+                    help="CPU clock in MHz (default 6.0, the prototype "
+                         "rate per the Hughes hardware spec; 10.0 was "
+                         "the announce-era rate)")
     args = ap.parse_args()
 
     from c900.machine import make_machine
     from c900.loader import ROM_WINDOW
 
-    cpu, bus, board = make_machine(ram_kb=args.ram_kb)
+    cpu, bus, board = make_machine(
+        ram_kb=args.ram_kb, cpu_clock_hz=int(args.cpu_clock * 1_000_000))
     if args.rom:
         with open(args.rom, "rb") as f:
             image = f.read()

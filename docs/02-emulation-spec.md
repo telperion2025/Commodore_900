@@ -9,7 +9,7 @@ House conventions: spec before code, [C]/[S]/[TBD] confidence marks, Python-firs
 ## 1. Core architecture
 
 ### 1.1 CPU
-- **Zilog Z8001**, 16-bit segmented. 10 MHz announced / 6 MHz in early docs — runtime config (`--cpu-clock`), default 10 MHz. [C] **Q2 largely resolved 2026-12-06: the Frank Hughes System Hardware Specification (Rev 1.5, 3/22/85) states a 6 MHz CPU** (and a 24 MHz APU option "available early 86") [S — vintagecomputer.ca / archive.org full text]. Switching the code default to 6 MHz is a pending small bite; announce-era 10 MHz stays available as a flag.
+- **Zilog Z8001**, 16-bit segmented. **6 MHz prototype clock [S: Hughes System Hardware Specification Rev 1.5 (3/22/85); landed 2026-12-06]** — the board default (`c900.board.CPU_CLOCK_HZ`), with the announce-era 10 MHz available as a flag (`cli --cpu-clock 10` or `make_machine(cpu_clock_hz=CPU_CLOCK_ANNOUNCED_HZ)`). Tier 1 runs on instruction budgets; the clock is the board's clock-domain metadata (Tier 2 scheduler input).
 - System/normal (protected) CPU modes with privileged instructions and traps. [C]
 - **Z8070 APU** option, 24 MHz [C] — bus-attached co-processor, absent in minimum config. Coherent usage: [TBD].
 
@@ -81,7 +81,7 @@ c900/
 
 Key decisions:
 - **MMU in the path:** all system-mode accesses translate through the Z8010 model; segment translation lives in mmu/z8010.py so segmentation bugs surface in one place.
-- **Clocking:** board.py owns clock-domain ratios (CPU 10 MHz default, APU 24 MHz, video dot clocks). Tier 1 = instruction budgets; Tier 2 = cycle-driven scheduler.
+- **Clocking:** board.py owns clock-domain ratios (CPU 6 MHz default [S: Hughes spec Rev 1.5], announce-era 10 MHz via flag, APU 24 MHz, video dot clocks). Tier 1 = instruction budgets; Tier 2 = cycle-driven scheduler.
 - **Devices as bus-attachable objects** with tick budgets (Olivetti house conventions).
 
 ## 3. Validation strategy
@@ -391,7 +391,7 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
 | ID | Question | Resolution path |
 |---|---|---|
 | Q1 | Exact memory map and I/O port assignments | **Largely resolved 2026-12-05, milestone 3a — see docs/07-memory-map.md** (PHK PyReveng3 RE + boot ROM disassembly); remaining TBDs tracked there |
-| Q2 | Actual prototype clock rate (6 vs 10 MHz) | **Largely resolved 2026-12-06 [S — Hughes spec Rev 1.5: 6 MHz CPU, 24 MHz APU option]**; code default switch pending |
+| Q2 | Actual prototype clock rate (6 vs 10 MHz) | **RESOLVED 2026-12-06 [S — Hughes spec Rev 1.5: 6 MHz CPU, 24 MHz APU option]**; code default switched to 6 MHz (v1.18), 10 MHz kept as a flag |
 | Q3 | Floppy controller register interface | PyReveng3 CBM900 example |
 | Q4 | Hi-res blitter chipset and register interface | board-level RE; Tier 1 approximation may be permanent |
 | Q5 | 8563 vs 6545-1 across configs (lo-res vs server boot disks) | **Resolved at the document level 2026-12-06 [S — Hughes spec §2.1.4/§3.12]: the 8563 is the option-C low-cost COLOR card at I/O 0x0180-0x01FF with bus-isolated VRAM; the 0x0410/12/18 console card is the option-B monochrome character display (6545-1, VRAM at physical 0x37).** Remaining empirical step (6a-1): do the Coherent disks ever target the color option? |
@@ -415,3 +415,4 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
  *v1.15 (6-prep-a): the kernel font is decoded — the Coherent bitmap console is an 85x32 grid of 12x25-px cells (glyph rows in the last 20 scanlines, ink = 0-bits on a 0xFF background, 16x25 solid-block cursor); the font table is 128 ASCII-indexed 50-byte entries of 25 BE words (screen cell = word >> 4; low nibble unrendered), observed at RAM 0xA3AE6 with disk provenance at image offset 0xC2916 (printable glyphs byte-identical); template-match decode recovers `# qwertyuiop asdfghjkl` exactly from raw VRAM — docs/07 §18, all [C]. 6-prep-b (second chargen in hires text() + screen-text login assertion) is the next bite.*
  *v1.16 (6-prep-b): the second chargen is wired into the hires renderer — c900/video/hires.py load_kernel_font() finds the kernel font table in physical RAM by structural signature scan (space entry blank, printable rows 20-24 zero, control slots hold code bytes; hint 0xA3AE6) and kernel_text() decodes the 85x32 grid by strict template match; tests/test_login_shell.py asserts the shell prompt, the /etc/getty echo, `Coherent login: `, `Coherent login: root` and the post-login prompt all from the decoded SCREEN bitmap — 677 → 683 checks across 15 suites, ALL GREEN (fresh clone 606 pass, 77 real-ROM-gated skips).*
  *v1.17 (6-prep-c): the 22 fd-2 writes of the 5b boot are resolved — fd 2 is the console tty and the writes (steps 8.04M-8.06M) carry exactly `load: kv: device busy\n` one char per single-char write(4); the two later fd-2 writes are the `# ` prompt. No font data crosses the write path (font provenance is disk reads, docs/07 §18.3); item closed, docs/07 §15.6 updated.*
+ *v1.18 (Q2 close-out): the code clock default switches to the 6 MHz prototype rate — c900/board.py gains the clock-domain constants (CPU_CLOCK_HZ 6 MHz [S: Hughes spec Rev 1.5], CPU_CLOCK_ANNOUNCED_HZ 10 MHz, APU_CLOCK_HZ 24 MHz) and Board.cpu_clock_hz; make_machine(cpu_clock_hz=...) and cli --cpu-clock (MHz, default 6.0) override it; Q2 fully resolved. Tier 1 note recorded: instruction budgets, the clock is metadata for reporting and the future Tier 2 scheduler. cli suite 3 → 6 checks; totals 686 checks / 15 suites ALL GREEN (fresh clone 609 pass, 77 skips).*

@@ -84,6 +84,28 @@ def main():
     finally:
         os.unlink(path)
 
+    # ---- 6 MHz default clock bite (Hughes spec Rev 1.5) ----------
+    sys.path.insert(0, ROOT)
+    from c900.machine import make_machine
+    from c900.board import (CPU_CLOCK_HZ, CPU_CLOCK_ANNOUNCED_HZ,
+                            APU_CLOCK_HZ)
+    check('board default clock is the 6 MHz prototype rate',
+          CPU_CLOCK_HZ == 6_000_000 and APU_CLOCK_HZ == 24_000_000
+          and make_machine()[2].cpu_clock_hz == 6_000_000,
+          'CPU_CLOCK_HZ=%d' % CPU_CLOCK_HZ)
+    check('cpu_clock_hz override reaches the board (announce-era 10 MHz)',
+          make_machine(cpu_clock_hz=CPU_CLOCK_ANNOUNCED_HZ)[2]
+          .cpu_clock_hz == 10_000_000)
+    fd3, path3 = tempfile.mkstemp(suffix='.bin')
+    os.write(fd3, synthetic_rom())
+    os.close(fd3)
+    try:
+        r3 = run_cli('--rom', path3, '--steps', '10', '--cpu-clock', '10')
+        check('cli --cpu-clock accepted (announce-era rate as a flag)',
+              r3.returncode == 0, r3.stderr[-300:])
+    finally:
+        os.unlink(path3)
+
     print('cli suite           pass: %d   fail: %d' % (PASS, FAIL))
     if FAIL:
         sys.exit(1)
