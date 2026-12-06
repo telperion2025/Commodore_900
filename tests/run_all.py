@@ -28,6 +28,7 @@ SUITES = [
     ('pdmac', 'test_storage_pdmac.py'),
     ('trap-ack', 'test_trap_ack.py'),
     ('boot-coherent', 'test_boot_coherent.py'),
+    ('login-shell', 'test_login_shell.py'),
     ('cli', 'test_cli.py'),
 ]
 

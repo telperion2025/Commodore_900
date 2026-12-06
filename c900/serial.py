@@ -150,8 +150,10 @@ class SccConsole:
         if reg == 3:                            # RR3 (channel A) [S: bus.c]
             return 0x04 if (chan == CH_A and self.rxb_int()) else 0x00
         if reg == 8:                            # RR8: Rx data [S: bus.c]
-            ch.rx_avail = False
-            return ch.rx_data
+            if ch.rx_avail:                     # only a waiting char
+                ch.rx_avail = False             # reads out [C: 5c
+                return ch.rx_data               # bite E — a re-read
+            return 0x00                         # must not repeat it]
         return ch.wr[reg & 0x0F]                # WR read-back
 
     def write(self, mode, addr, value):
