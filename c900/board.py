@@ -99,6 +99,8 @@ class Board:
         self.ram_kb = 1024             # real machines: 1 MB [S: bus.c]
         self.mmus = []                 # (mmu, port_low, name), attach order
         self.segtrap_log = []           # (mmu_name, ack_word) per delivery
+        self._int_cache = None         # lazy (cio, scc, hdc) resolution [5c]
+        self._last_vi_disk = False     # last asserted VI was the disk one [5c]
         # presence-aware physical memory replaces the flat core memory
         mem = PhysicalMemory(len(cpu.mem))
         mem[:] = cpu.mem                 # preserve any pre-existing content
@@ -139,10 +141,38 @@ class Board:
 
     # -------------------------------------------------- trap-ack (3d)
 
+    def _interruptables(self):
+        """Resolve the interrupt-capable devices lazily (attach order
+        varies by machine config) [5c]."""
+        if self._int_cache is None:
+            from .cio import Z8036CIO
+            from .serial import SccConsole
+            from .storage.hdc import HardDiskController
+            cios, scc, hdc = [], None, None
+            for (lo, hi), dev in self.bus.devices.items():
+                if isinstance(dev, Z8036CIO):
+                    cios.append(dev)
+                elif isinstance(dev, SccConsole):
+                    scc = dev
+                elif isinstance(dev, HardDiskController):
+                    hdc = dev
+            self._int_cache = (cios, scc, hdc)
+        return self._int_cache
+
     def step(self):
         """One machine step: poll the Z8010 for segment-trap requests,
-        then execute one CPU instruction [S: MAME SEGT_LINE ->
-        Z8000_SEGTRAP; internal traps deliver first inside cpu.step]."""
+        tick the CIO counter-timers, sample the VI daisy chain into the
+        CPU's interrupt line, then execute one CPU instruction.
+
+        Segment trap: the MMU drives its mode register (identity M_ID
+        in bits 0-2) during the acknowledge cycle [S docs/06 §3].
+
+        VI priority (level-sensitive, re-sampled every step) [S:
+        Pleban bus.c machine_run — with the keyboard Port A interrupt
+        promoted above the CT3 timer per the kernel's kb.c KBIRQ]:
+            CIO1 Port A (keyboard) > CIO1 CT3 (system tick)
+            > SCC channel-B Rx > PDMAC disk completion (one-shot,
+            vector 0x80). The disk VI flag is cleared once serviced."""
         if not self.cpu.trap_req:
             for mmu, port_low, name in self.mmus:
                 if mmu.segment_trap:
@@ -156,7 +186,34 @@ class Board:
                     mmu.segment_trap = False
                     self.segtrap_log.append((name, ack))
                     break
-        return self.cpu.step()
+        cios, scc, hdc = self._interruptables()
+        for cio in cios:
+            cio.tick()                          # CT3 counters advance [5c]
+        self._last_vi_disk = False
+        vec = None
+        for cio in cios:
+            vec = cio.pa_interrupt()            # keyboard Port A [S: kb.c]
+            if vec is not None:
+                break
+        if vec is None:
+            for cio in cios:
+                vec = cio.ct3_interrupt()      # 100 Hz system tick [S]
+                if vec is not None:
+                    break
+        if vec is None and scc is not None and scc.rxb_int():
+            vec = scc.scc_vector()             # console Rx [S: bus.c]
+        if vec is None and hdc is not None and hdc.vi_pending:
+            vec = 0x80                         # disk completion [S: bus.c]
+            self._last_vi_disk = True
+        self.cpu.vi_line = False               # re-sample the line [S]
+        if vec is not None:
+            self.cpu.request_vi(vec)
+        r = self.cpu.step()
+        # the disk VI is a one-shot (cleared when serviced); CT3 IP is
+        # level and is cleared by the clock ISR's CS write [S: bus.c]
+        if self.cpu.vi_taken and self._last_vi_disk and hdc is not None:
+            hdc.vi_pending = False
+        return r
 
     def run(self, steps):
         """Run n machine steps (trap-ack aware)."""

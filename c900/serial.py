@@ -1,111 +1,183 @@
-"""Z8030 SCC serial console (Tier 2, milestone 3f).
+"""Z8030 SCC serial console (Tier 3, milestone 5c).
 
 The C900's console is the Z8030 SCC at port block 0x0100-0x017F
-[S: Michal Pleban's commodore-900-emulator src/bus.c, src/emul/
-scc.asm]. The hardware decodes the SCC's write/read registers
-directly onto the odd ports: register n lives at port 0x0101 +
-2*n, so channel A's status RR0 is port 0x0101, the interrupt-
-vector WR2/RR2 is port 0x0105, channel A's data WR8/RR8 is port
-0x0111, and channel B's registers follow at n = 0x10-0x1F
-(ports 0x0121-0x013F) [S: scc.asm register table — Register 00
-line A status, Register 02 interrupt vector, Register 08 channel
-A buffer, Register 10 line B status, Register 18 channel B
-buffer; C: the boot ROM's SCC init writes exactly WR2=0x14 at
-port 0x0105, WR9 reset commands at 0x0113, WR11 clock mode at
-0x0117, WR12 baud at 0x0119, WR14 at 0x011d].
+[S: MichalPleban/commodore-900-emulator src/bus.c scc_read/
+scc_write]. Register addressing is a hybrid: the effective register
+is AD4:AD1 (reg = (port >> 1) & 0x0F) UNLESS the channel's
+register pointer (set through a WR0 write) is non-zero, in which
+case the pointer overrides for this one access and then
+auto-resets. bit AD5 selects the channel: chan = (port >> 5) & 1
+with 1 = channel A and 0 = channel B — the CONSOLE is channel B
+(the ROM's putchar/getchar ports 0x0101/0x0111 are channel B
+register 0 / register 8) [S: bus.c "chan=1 -> Channel A, chan=0
+-> Channel B (the console)"].
 
-Tier 2 behaviour (scc.asm semantics):
-- RR0 (both channels) reads 0x04: transmitter buffer empty, OK
-  to send the next character [S: scc_in_00 "We return 04 to
-  indicate that it's OK to send the next character"];
-- received characters are absent: the keyboard reaches the ROM
-  through CIO1, not the SCC's channel A (the boot ROM's getchar
-  polls CIO1 ports 0x0011/0x001B), so RR8 channel A returns
-  0x00 [C: getchar trace]; channel B (RS-232, later milestone)
-  also returns 0x00 [TBD];
-- writes to WR8 (port 0x0111) append the byte to ``self.output``
-  (the console transcript) [S: scc_out_08];
-- WR2 (port 0x0105) stores the interrupt vector and RR2 reads it
-  back [S: scc_out_02 / scc_in_02];
-- other register writes are stored in a WR file (state for
-  later interrupt/Tier-3 work), other reads return 0x00.
+Tier 3 behaviour [S: bus.c, replacing the Tier-2 stub of
+milestone 3f — the Coherent kernel drives the real register
+semantics and services the console through the Rx interrupt]:
+- WR0 write: ptr = v & 0x07, command nibble 1 (Point High) sets
+  ptr |= 0x08; every register access consumes the pointer;
+- RR0 = 0x6C (Tx empty, all sent, DCD, CTS) | 0x01 if a received
+  character is waiting;
+- RR1 = 0x01 (all sent, no errors);
+- RR8 read returns the receive data and clears rx_avail;
+- RR2 on the console channel returns the interrupt vector
+  MODIFIED for the Ch-B Rx-available source (status code 010
+  replaces V3:V1, or V6:V4 under WR9 bit 4 Status-High) [S: SCC
+  Tech manual table 4-7 via bus.c scc_vector]; channel A reads
+  WR2 back plain;
+- RR3 on channel A reports the interrupt-pending bits (D2 = Ch B
+  Rx IP); channel B reads 0;
+- WR8 channel B transmits a console character (appended to the
+  transcript);
+- WR2 (vector) and WR9 (master interrupt control) are single
+  physical registers shared by both channels — writes mirror to
+  both [S: bus.c];
+- other writes store per-channel WR state, other reads read the
+  WR file back.
+
+Interrupt model (machine layer): rxb_int() is the channel-B
+receive interrupt pending — WR9 bit 3 MIE, a character waiting,
+and WR1 bits 4:3 (Rx int enable) != 0 — and scc_vector() returns
+the modified vector for it [S: bus.c scc_rxb_int/scc_vector].
 
 House conventions: Python stdlib only; [C]/[S]/[TBD] per docs/07.
 """
 
 SCC_BASE = 0x0100           # device block base [S: bus.c]
-SCC_REG_LO = 0x0101         # channel A RR0/WR0 [S: scc.asm]
-SCC_REG_HI = 0x013F         # channel B register 0xF [C]
-SCC_STATUS = 0x0101         # RR0: channel A status [S]
-SCC_VECTOR = 0x0105         # WR2/RR2: interrupt vector [S]
-SCC_DATA = 0x0111           # WR8/RR8: channel A data [S]
-TX_EMPTY = 0x04             # RR0 bit 2: Tx buffer empty [S]
-RX_READY = 0x01             # RR0 bit 0: character available [S]
+SCC_REG_LO = 0x0101         # channel B RR0/WR0 (the console) [S: bus.c]
+SCC_REG_HI = 0x013F         # channel A register 0xF [C]
 
-# register numbers (port = SCC_REG_LO + 2*n)
-REG_RR0_A = 0x00            # channel A status [S]
-REG_VEC = 0x02              # WR2/RR2 interrupt vector [S]
-REG_DATA_A = 0x08            # channel A buffer [S]
-REG_RR0_B = 0x10            # channel B status ("Register 10") [S]
-REG_DATA_B = 0x18            # channel B buffer ("Register 18") [S]
+RR0_IDLE = 0x6C             # Tx empty | all sent | DCD | CTS [S: bus.c]
+RX_READY = 0x01             # RR0 bit 0: character available [S: bus.c]
+RR1_IDLE = 0x01             # all sent, no errors [S: bus.c]
+TX_EMPTY = 0x04             # RR0 bit 2 (subset of RR0_IDLE) [S]
+RX_SRC = 0x02               # Ch B Rx-available vector source code [S]
+
+CH_A = 1                    # (port >> 5) & 1 == 1: channel A [S: bus.c]
+CH_B = 0                    # channel B: the console [S: bus.c]
+
+# legacy port aliases [C: the ROM's putchar/getchar ports]
+SCC_STATUS = SCC_REG_LO     # channel B RR0/WR0
+SCC_DATA = 0x0111           # channel B WR8/RR8
+
+
+class _SCCChan:
+    """One SCC channel: WR file, register pointer, Rx state."""
+
+    def __init__(self):
+        self.wr = [0] * 16       # write-register file [S: bus.c wr[]]
+        self.ptr = 0             # register pointer (WR0 Point High) [S]
+        self.rx_avail = False    # a received character is waiting
+        self.rx_data = 0x00
 
 
 class SccConsole:
-    """Z8030 SCC, Tier 2: channel-A console + vector readback."""
+    """Z8030 SCC, Tier 3: channel-B console with the real register
+    semantics and the Rx-interrupt model."""
 
     def __init__(self):
-        self.output = bytearray()     # transmitted bytes (the banner)
-        self.wr = {}                  # register number -> last written byte
-        self.vector = 0x00            # WR2 interrupt vector [S]
-        self.rx_inject = None         # harness: pending received char
+        self.ch = [_SCCChan(), _SCCChan()]   # [0]=B console, [1]=A
+        self.output = bytearray()             # transmitted bytes (the
+                                              # console transcript)
+        # legacy attribute: the shared WR2 vector [S: bus.c mirrors]
+        # (kept as a property-like accessor for the harness/tests)
+
+    # ---------------------------------------------------- transcript
 
     def text(self):
         """Transmitted bytes decoded as Latin-1 text."""
         return self.output.decode('latin-1')
 
-    # ---------------------------------------------------- harness input
+    # ------------------------------------------------ harness input
 
     def send(self, ch):
-        """Queue a received character for the next RR8 read.
+        """Deliver a received character to the console channel (the
+        harness's scc_rx_console) [S: bus.c scc_rx_console]."""
+        if isinstance(ch, str):
+            ch = ord(ch[:1])
+        self.ch[CH_B].rx_data = ch & 0xFF
+        self.ch[CH_B].rx_avail = True
 
-        Tier 2 stub: the boot ROM reads keys through CIO1, so the
-        SCC receive path is exercised only by tests [TBD 3g].
-        """
-        self.rx_inject = ord(ch) & 0xFF
+    @property
+    def vector(self):
+        """The WR2 interrupt vector (shared register) [S: bus.c]."""
+        return self.ch[CH_B].wr[2]
 
-    # ------------------------------------------------------- internals
+    # ------------------------------------------------ internals
 
     def _reg(self, addr):
-        if not (SCC_REG_LO <= addr <= SCC_REG_HI) or not (addr & 1):
+        """(chan, addrReg) for a port in the SCC block, else None."""
+        if (addr & 0xFF80) != SCC_BASE:
             return None
-        return (addr - SCC_REG_LO) >> 1
+        return ((addr >> 5) & 1, (addr >> 1) & 0x0F)
+
+    def rxb_int(self):
+        """Channel-B receive interrupt pending [S: bus.c scc_rxb_int]."""
+        b = self.ch[CH_B]
+        if not (b.wr[9] & 0x08):        # WR9 D3 MIE
+            return False
+        if not b.rx_avail:
+            return False
+        return (b.wr[1] & 0x18) != 0   # WR1 D4:D3 Rx int mode
+
+    def scc_vector(self):
+        """Interrupt vector modified for the Ch-B Rx source [S: bus.c
+        scc_vector — status-low (WR9 D4=0) or status-high]."""
+        base = self.ch[CH_B].wr[2]
+        if not self.rxb_int():
+            return base
+        if self.ch[CH_B].wr[9] & 0x10:         # Status High
+            return (base & ~0x70) | (RX_SRC << 4)
+        return (base & ~0x0E) | (RX_SRC << 1)
 
     # ---------------------------------------------------- bus device
 
     def read(self, mode, addr):
-        n = self._reg(addr)
-        if n is None:
+        r = self._reg(addr)
+        if r is None:
             return 0x00
-        if n in (REG_RR0_A, REG_RR0_B):
-            return TX_EMPTY | (RX_READY if self.rx_inject is not None
-                              and n == REG_RR0_A else 0x00)
-        if n == REG_VEC:
-            return self.vector       # RR2 readback [S]
-        if n == REG_DATA_A:
-            ch, self.rx_inject = self.rx_inject, None
-            return ch if ch is not None else 0x00
-        return 0x00
+        chan, addrReg = r
+        ch = self.ch[chan]
+        reg = ch.ptr if ch.ptr else (addrReg & 0x0F)
+        ch.ptr = 0                             # pointer auto-resets [S]
+        if reg == 0:                            # RR0 [S: bus.c]
+            return RR0_IDLE | (RX_READY if ch.rx_avail else 0x00)
+        if reg == 1:                            # RR1 [S: bus.c]
+            return RR1_IDLE
+        if reg == 2:                            # RR2 [S: bus.c]
+            return self.scc_vector() if chan == CH_B else ch.wr[2]
+        if reg == 3:                            # RR3 (channel A) [S: bus.c]
+            return 0x04 if (chan == CH_A and self.rxb_int()) else 0x00
+        if reg == 8:                            # RR8: Rx data [S: bus.c]
+            ch.rx_avail = False
+            return ch.rx_data
+        return ch.wr[reg & 0x0F]                # WR read-back
 
     def write(self, mode, addr, value):
         value &= 0xFF
-        n = self._reg(addr)
-        if n is None:
+        r = self._reg(addr)
+        if r is None:
             return
-        self.wr[n] = value            # register file (Tier 3 state)
-        if n == REG_VEC:
-            self.vector = value       # [S: scc_out_02]
-        elif n == REG_DATA_A:
-            self.output.append(value)  # console transmit [S: scc_out_08]
-        elif n == REG_DATA_B:
-            self.output.append(value)  # channel B echoes to the
-            # transcript until the RS-232 model lands [TBD 3g]
+        chan, addrReg = r
+        ch = self.ch[chan]
+        reg = ch.ptr if ch.ptr else (addrReg & 0x0F)
+        ch.ptr = 0                             # pointer auto-resets [S]
+        if reg == 0:
+            # WR0: command + register pointer [S: bus.c]
+            ptr = value & 0x07
+            cmd = (value >> 3) & 0x07
+            ch.ptr = (ptr | 0x08) if cmd == 1 else ptr
+            # commands 2-7: no state we model [S: bus.c]
+            return
+        if reg == 8:
+            # WR8: Tx data [S: bus.c]
+            if chan == CH_B:
+                self.output.append(value)      # console transmit
+            return
+        ch.wr[reg & 0x0F] = value
+        # WR2 (vector) and WR9 (master int control) are shared
+        # physical registers — keep both channels coherent [S: bus.c]
+        if reg == 2 or reg == 9:
+            self.ch[CH_A].wr[reg] = value
+            self.ch[CH_B].wr[reg] = value
