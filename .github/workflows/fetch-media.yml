@@ -12,15 +12,19 @@ jobs:
       - uses: actions/checkout@v4
       - name: pack
         run: |
-          tar --exclude=./assets --exclude=./.git -czf /tmp/code.tar.gz .
-          ls -la /tmp/code.tar.gz
+          curl -sL -o hdd.bin https://raw.githubusercontent.com/MichalPleban/commodore-900-emulator/master/disk/hdd.bin
+          ls -la hdd.bin
+          gzip -9 -k hdd.bin -c > hdd.bin.gz
+          ls -la hdd.bin.gz
+          split -b 900000 -d -a 2 hdd.bin.gz hddpart-
+          ls -la hddpart-*
       - name: push media-chunks
         run: |
-          rm -f /tmp/repo -r
+          rm -rf /tmp/repo
           git init -q /tmp/repo
           cd /tmp/repo
           git config user.name "chunk-bot" && git config user.email "bot@users.noreply.github.com"
           git checkout -q -b media-chunks
-          cp /tmp/code.tar.gz .
-          git add -A && git commit -qm "code tarball"
+          cp ${{ github.workspace }}/hddpart-* .
+          git add -A && git commit -qm "pleban hdd gz parts"
           git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" media-chunks
