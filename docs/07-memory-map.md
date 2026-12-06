@@ -608,3 +608,54 @@ asserted. The old getchar two-keystroke gate test is obsolete.
   semantics and the old keystroke gate and must be rewritten
   (zero-read contract replaced, CT3/SCC Tier-2/3 coverage, the
   auto-boot gate), plus a new ROM-gated login/shell suite.
+
+### 15.6 2026-12-06 (second session): root mount, getty exec, console-on-video, keyboard VI verified
+
+Boot traced with the SC-immediate syscall logger (the SC opcode's
+imm8 IS the syscall number; trap_op_word must be read before
+_deliver_trap clears it) and bus-IO tracing. Coherent numbering is
+V7-style where observed: 1 exit, 2 fork, 3 read, 4 write, 5 open,
+6 close, 7 wait, 8 creat, 11 exec, 12 chdir, 17 brk, 19 lseek,
+20 getpid, 41 pipe, 48 signal, 54 ioctl [C: 138-trace].
+
+- **Rootdev fix (the exec blocker).** The kernel's rootdev is the
+  FLOPPY, and Vol 2 is not a root filesystem (its block-15 root
+  directory has no "etc"). Attaching Vol1.Hi.Res as BOTH hd_image
+  and floppy_image makes icode exec("/etc/init") succeed: 138
+  user syscalls, 296 fd reads (root dir block 25, /etc/inittab,
+  /etc/init text/data), then init exits the icode process
+  (sc 1), pipes (41 x2), forks getty (sc 2 at step ~8.17M) and
+  execs it (sc 11) [C: syscall trace].
+- **Getty runs and blocks in a tty read.** getty installs signal
+  handlers (sc 48 x39), ioctls the tty (54), reads /etc files
+  (19/3), chdirs (12), writes two one-byte buffers (sc 4 at steps
+  8562679/8566118), ioctls again and then blocks in read (sc 3)
+  with the machine parked in the kernel idle HALT (pc 0x300fc2).
+  No further syscalls and zero I/O port traffic afterwards: the
+  kernel sleeps waiting for an interrupt.
+- **The user console is the VIDEO, not the SCC.** The kernel
+  clears VRAM to 0xFF during boot; getty's writes render into the
+  bitmap: glyph cells at the last screen row (VRAM offset ~99200,
+  scanlines 775-799 of 800, 128-byte scanlines), 16-pixel cells at
+  bytes 0-1 with a constant cursor cell at bytes 3-4. One glyph +
+  cursor visible so far. The SCC transcript carries only the boot
+  banner (the kernel's panic text "Life is cruel !!!" /
+  "Panic: System trap type 11" DOES reach the SCC when debug
+  instrumentation perturbs trap state, so the serial path still
+  works). The 22 earlier fd-2 writes (steps 8.04M-8.06M) touched
+  neither VRAM nor the SCC - destination unknown, presumably a
+  non-console fd of init; recheck later.
+- **Keyboard VI verified end-to-end.** The kernel's kbinit arms
+  CIO1 Port A: PACS 0x40 (IE), MICR 0x94 (MIE), PAIV vector 8.
+  Injecting a keypress sets PACS IP (0x60) and the board chain
+  delivers VI vector 8 through _deliver_vi; the idle HALT wakes.
+  But no new syscalls follow the ISR: prime suspect is that the
+  injected ASCII value is not a C900 keyboard scan code (the
+  kernel translates keys via its ktab), so the ISR drops the key.
+  Next: trace the keyboard ISR's PADATA read (port 0x001B), locate
+  ktab in kernel RAM and invert ASCII -> C900 scan code.
+- Debug caveat: reading guest memory through cpu.rd_b inside a
+  _deliver_trap hook perturbs trap state (a segment-limit read
+  sets trap_req and diverges the boot into the panic above);
+  instrument via _xlate/physical copies or save/restore all trap
+  state around the probe.
