@@ -732,3 +732,117 @@ rebuild recipe (extract the code and assets tars from
 /home/user/tool-results, copy and rename the two boot ROMs, overlay the
 5c module files from the run_typescript JSON map) was re-executed
 successfully both times.
+
+## 16. Frank Hughes System Hardware Specification Rev 1.5 (3/22/85) — new pins (2026-12-06)
+
+Source: "Commodore 900 Computer System — System Hardware Specification",
+compiled by Frank Hughes, March 1 1985, Rev 1.5 (3/22/85). Full text
+(vintagecomputer.ca PDF, text-extracted via the archive.org DjVu
+derivative of the same document — 27 pages, ~32 KB extractable text;
+figures 3-2 and 3-3 are diagrams and do not extract). All marks below
+are [S — Hughes spec Rev 1.5] unless noted. These pins corroborate most
+existing empirical [C] pins; conflicts are called out.
+
+### 16.1 CPU / MMU
+
+- **CPU: Z8001 at 6 MHz** (Q2 largely resolved; the 10 MHz figure was
+  announce-era). APU: 24 MHz, optional, "available early 86", on a 60-pin
+  header to an add-in board. ROM 32 KB; RAM 512 KB standard + 512 KB
+  expansion sockets (the 1 MB memory test matches).
+- **MMU wiring:** all non-DMA accesses pass through the Z8010; **A8 & A9
+  are always passed UNTRANSLATED — translation granularity is 1024
+  bytes, not the usual 256**; control registers in special I/O at
+  port-low 0xFC (matches our 3b pin). At power-up the MMU passes
+  addresses untranslated (MSEN set, TRANS clear — matches our boot
+  traces). Tier-2 review item: check our Z8010 model's granularity
+  against this pin.
+
+### 16.2 Display (resolves Q5 at the document level)
+
+Three display options, on a SEPARATE PCB from the CPU board:
+
+- **A — hi-res bitmap:** 1024x800 mono, pixels = bits in segments 0x3E
+  and 0x3F; **bit 1 = illuminated; upper-left pixel = bit 15 (MSB) of
+  the word at 0x3E:0000**; lower-right = bit 0 of 0x3F:0x8FFE. 53 kHz
+  horizontal, 60 Hz vertical, custom monitor. "Timing derived through
+  custom logic" — no blitter mention anywhere in the spec (Q4 unchanged).
+- **B — monochrome character:** "IBM PC compatible" 80x25, attributes =
+  reverse video, flash, underline, half-brightness (IBM-MDA-style);
+  **VRAM in physical segment 0x37** (matches our 4b empirical pin);
+  IBM PC mono monitor signal. This is our 0x0410/12/18 console card;
+  the 6a-2 attribute work now has spec semantics.
+- **C — low-cost color:** the 8563, four ICs (8563 + 2 RAMs + 1 TTL),
+  80x25 programmable-font color text + graphics to 640x400, RGBI;
+  **display RAM is isolated from the system bus by the 8563** (~50k baud
+  effective update). **I/O block 0x0180-0x01FF** (§16.4 map).
+- The ROM probes only 0x3E (A) / 0x37 (B) / serial — option C is not in
+  the ROM's probe loop [S + our C pins].
+
+### 16.3 Storage / DMA (corroborates the 5a PDMAC model)
+
+- Custom DMA controller for floppy, hard disk AND a **tape drive**;
+  commands through separate 16-byte blocks at pre-defined PHYSICAL
+  addresses (DMA does not pass through the MMU): **hd at segment 8
+  offset 0x0000, floppy 0x0010, TAPE 0x0020** — our 0x080000/+0x10 pins
+  confirmed, and a third (tape) block exists at 0x080020, unmodelled.
+- **Controllers check byte 12 for 0xFF to recognize a valid command**
+  (our "armed = error byte 0x0C == 0xFF" pin); the first controller with
+  a valid command BLOCKS the interrupt from later ones; errors are
+  reported in the respective command block. Command blocks are
+  "similar in structure to the SASI command block" (matches).
+- "Up to two 1.1 MB double-sided floppy drives"; hard disk 20 MB
+  standard, up to two 67 MB drives.
+
+### 16.4 Normal I/O map (§3.12) — full block table
+
+| Block | Device |
+|---|---|
+| 0x0000-0x007F | keyboard / TOD / Centronics (chip designated Z8038, see 16.6) |
+| 0x0080-0x00FF | IEEE-488 / Centronics / Sound |
+| 0x0100-0x017F | Z8030 SCC — Serial Line1/Line2 (our pin) |
+| 0x0180-0x01FF | **8563 color character display (option C)** |
+| 0x0200-0x02FF | single step / IEEE REN |
+| 0x0300-0x037F | Z8030 — Aux1 |
+| 0x0380-0x03FF | Z8030 — Aux2 |
+| 0x0400-0x04FF | **House/Video Configuration Registers** (our CRTC 0x0410/12/18 and hi-res 0x0404 pins sit inside this block) |
+| 0x0500-0x05FF | DMA device for disk/tape (our PDMAC doorbell pin) |
+| 0x0600-0x067F | Z8030 — Aux3 |
+| 0x0680-0x06FF | Z8030 — Aux4 |
+| 0x0700-0x07FF | LAN controller |
+| 0x0800-0x0FFF | RESERVED |
+| 0x1000-0xFFFF | UNUSED |
+
+(The Z8010 SIO ports are NOT in this table — special I/O space, as we
+pinned in 3b. Note our observed 0x0205 "floppy controller command
+strobe" sits inside the spec's single-step/REN block — a
+spec-vs-prototype divergence to keep in mind.)
+
+### 16.5 Other devices (not yet modelled; candidates for later bites)
+
+- **Sound:** tone generator = CIO counter/timer #2 (block 0x0080-0x00FF),
+  external output PB0, chip clocked at 750 kHz (min tone ~5 Hz), can
+  link to counter #1 for duration/modulation.
+- **TOD:** battery-backed MSM52831 real-time clock on a 4-bit
+  multiplexed bus behind the CIO; software-simulated transactions
+  (TODSEL / STOP / ADWRITE / READ / WRITE on D0-D3; STOP freezes counting
+  during access). Protocol fully specified in the doc.
+- **Single step:** bit 0 of the latch at **0x201**; an access asserts NVI
+  during the SECOND instruction following — for Coherent's DB debugger.
+- **IEEE-488 + Centronics printer port** via the 0x0080-0x00FF CIO.
+- **Software I/O doctrine (§3.9):** shared CIO ports must be
+  read-modify-write (read, AND/OR the bits, write back); some ports need
+  interrupts disabled around the RMW.
+- **Interrupt daisy chain (§3.13):** APU (highest) > keyboard CIO (also
+  TOD) > RS-232 SCC > IEEE CIO > DMA disk/tape (lowest) — corroborates
+  our board priority chain (keyboard > CT3 > SCC Rx > disk).
+- **Serial ports:** two in the HiRes system, FOUR in the character-mode
+  system (Aux1-4) — this is the milestone-7 server-config shape.
+
+### 16.6 Chip-designation discrepancy (recorded)
+
+The Hughes spec designates the keyboard/TOD/Centronics and
+IEEE/Centronics/sound chips "Z8038"; empirically the keyboard channel is
+a **Z8036 CIO register file** (boot-ROM register usage; Pleban's emulator
+[src/bus.c/scc.asm] agrees; our Tier-2 CIO model passes the ROM's own
+register test). Either a spec typo or a planned-but-not-built FIFO
+interface. The ROM behaviour wins: CIO, as modelled.

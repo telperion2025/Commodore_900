@@ -9,23 +9,30 @@ House conventions: spec before code, [C]/[S]/[TBD] confidence marks, Python-firs
 ## 1. Core architecture
 
 ### 1.1 CPU
-- **Zilog Z8001**, 16-bit segmented. 10 MHz announced / 6 MHz in early docs — runtime config (`--cpu-clock`), default 10 MHz. [C] Actual prototype speed [TBD].
+- **Zilog Z8001**, 16-bit segmented. 10 MHz announced / 6 MHz in early docs — runtime config (`--cpu-clock`), default 10 MHz. [C] **Q2 largely resolved 2026-12-06: the Frank Hughes System Hardware Specification (Rev 1.5, 3/22/85) states a 6 MHz CPU** (and a 24 MHz APU option "available early 86") [S — vintagecomputer.ca / archive.org full text]. Switching the code default to 6 MHz is a pending small bite; announce-era 10 MHz stays available as a flag.
 - System/normal (protected) CPU modes with privileged instructions and traps. [C]
 - **Z8070 APU** option, 24 MHz [C] — bus-attached co-processor, absent in minimum config. Coherent usage: [TBD].
 
 ### 1.2 Memory management
 - **Zilog Z8010 MMU** — required device; system/normal mode address translation goes through it. [C]
+- **C900 wiring pin (Hughes spec §3.1):** A8 & A9 are always passed UNtranslated, changing the translation granularity to 1024 bytes instead of the usual 256 [S]. The MMU control registers are in special I/O space at port-low 0xFC [S] (matches our SIO wiring pin). Tier-2 review item: confirm our Z8010 model's granularity handling against this pin.
 - RAM: 512 KB min, 2 MB max. [C]
 - Memory map layout: [TBD] — reconstruct from datamuseum.dk ROM dumps and the recovered Coherent kernel source (the drivers are effectively a memory map written in C).
 - Hi-res config: 128 KB dedicated VRAM separate from main RAM. [C]
 
 ### 1.3 Video
-1. **Server console:** **6545-1 CRTC ("6845") memory-mapped video**, terminal emulation close to Heath H-19 / Zenith Z-19 (per recovered kernel source). [C]
-2. **Lo-res graphics path:** **MOS 8563 VDC** (originally designed for the C900; reached production in the C128) — 80x25 colour text, ~600x400 graphics, dedicated VRAM, 37 registers, block copies. Well-documented; C128 emulators as validation reference. [C]
-3. **Hi-res workstation path:** 1024x800, 128 KB dedicated VRAM, hardware blitter, overlapping-window environment. [C] Chipset unknown [TBD] — Tier 1 software-composited model first.
+
+**Three display options, on a separate PCB** (Hughes spec §2.1.4/§3.3) [S] — resolves the old console-vs-8563 confusion:
+
+1. **Hi-res bitmap (option A):** 1024x800 monochrome, pixels = bits in segments 0x3E and 0x3F, bit 1 = illuminated, upper-left pixel = bit 15 (MSB) of the word at 0x3E:0000, lower-right = bit 0 of the word at 0x3F:0x8FFE. Scan rates 53 kHz H / 60 Hz V, custom monitor. Timing via "custom logic" (the blitter question stays open, Q4).
+2. **Monochrome character (option B):** "IBM PC compatible" 80x25 with attributes — reverse video, flash, underline, half brightness; VRAM in physical segment 0x37; IBM PC mono monitor signal [S]. This is the card we modelled in 4a/4b (CRTC ports 0x0410/0x0412/0x0418, 16 KB VRAM at 0x370000) — the attribute byte semantics for 6a-2 are IBM-MDA-style, not 6545-1-generic.
+3. **Low-cost color (option C):** the **MOS 8563 VDC** — 80x25 programmable-font color text plus graphics up to 640x400, RGBI monitor, four ICs (8563 + 2 RAMs + 1 TTL); **display RAM is isolated from the system bus by the 8563** (chip-port access only, ~50k baud effective update); I/O block **0x0180-0x01FF** (Hughes I/O map §3.12) [S].
+
+The boot ROM probes only 0x3E (A) / 0x37 (B) / serial — option C would be detected by software, not the ROM's probe loop [S+C].
 
 ### 1.4 Storage
-- **Floppy:** 5.25" quad-density 1.2 MB, SFD-1000-similar custom drive. [C] Controller model from PyReveng3's CBM900 FDC reverse engineering. [C]
+- **Floppy:** 5.25" quad-density 1.2 MB, SFD-1000-similar custom drive; "up to two 1.1 MB double-sided drives" [S — Hughes §2.1]. Controller model from PyReveng3's CBM900 FDC reverse engineering. [C]
+- **Tape controller:** third controller on the DMA bus, command block at segment 8 offset 0x0020 (physical 0x080020) [S — Hughes §3.11]. Not modelled; presence noted for completeness.
 - **Hard disk:** WD1003-class controller [C]; 20 MB min (ST-225 / Miniscribe 3425), 40/67 MB options. [C]
   - **Image geometry (resolved 5a):** the raw MFM capture records
     17 sectors, 4 heads, 616 cylinders, 512 B/sector, header CRC
@@ -35,11 +42,18 @@ House conventions: spec before code, [C]/[S]/[TBD] confidence marks, Python-firs
     bytes [S: his src/bus.c machine_attach_disk], and the card
     addresses media by flat LBA so any image size loads.
   - **No controller interrupts** — the Z8001 polls the command block done flag. Model the polling. [C]
+  - **Command-block law (Hughes §3.11.1) [S]:** command blocks are SASI-style, 16 bytes, at physical segment 8 — hard disk offset 0x0000, floppy 0x0010, tape 0x0020 (matches our 0x080000/+0x10 pins); controllers check byte 12 for 0xFF to recognize a valid command (matches our "armed = error byte 0x0C == 0xFF"); the first controller with a valid command BLOCKS the interrupt from later ones; DMA addresses are PHYSICAL (do not pass through the MMU).
   - Container: sector image + sidecar header carrying the geometry, so multiple HDD options coexist.
 - Custom C900 partitioning, different from the PC scheme. [C]
 
 ### 1.5 I/O
-- Server config: multiple RS-232 ports, terminal multiplex, 19,200 bps max. Chipset/port count: [TBD].
+- Server config: multiple RS-232 ports, terminal multiplex, 19,200 bps max. **Two serial ports in the HiRes system, four in the character-mode system** (aux ports are Z8030s Aux1-Aux4 at I/O blocks 0x0300-0x037F, 0x0380-0x03FF, 0x0600-0x067F, 0x0680-0x06FF); a **LAN controller** occupies 0x0700-0x07FF [S — Hughes §3.12].
+- **Normal I/O map (Hughes §3.12) [S]:** 0x0000-0x007F keyboard/TOD/Centronics; 0x0080-0x00FF IEEE-488/Centronics/Sound; 0x0100-0x017F SCC serial Line1/Line2; 0x0180-0x01FF 8563 color display; 0x0200-0x02FF single-step/IEEE REN; 0x0400-0x04FF **House/Video Configuration Registers** (our pins inside this block: CRTC 0x0410/12/18, hi-res 0x0404); 0x0500-0x05FF DMA device for disk/tape; 0x0800-0x0FFF reserved.
+- **Sound:** simple tone generator — CIO counter/timer #2, external output on PB0, clocked at 750 kHz (min ~5 Hz), linkable to counter #1 for duration/modulation [S — Hughes §3.4]. Not modelled; candidate for a later polish bite.
+- **TOD clock:** battery-backed real-time clock (MSM52831) on a 4-bit multiplexed bus behind the CIO, software-simulated transactions (TODSEL / STOP / ADWRITE / READ / WRITE on D0-D3, protocol fully specified) [S — Hughes §3.7/§3.9]. Not modelled.
+- **Single step:** bit 0 of a latch at 0x201; an access sets the NVI line during the second instruction following — intended for Coherent's DB debugger [S — Hughes §3.10]. Not modelled.
+- **Vectored interrupt priority (daisy chain) [S — Hughes §3.13]:** APU (highest) > keyboard CIO (also TOD) > RS-232 SCC > IEEE CIO > DMA disk/tape (lowest). Corroborates our board priority (keyboard > CT3 > SCC Rx > disk).
+- **Chip-designation discrepancy:** the Hughes spec labels the keyboard/TOD/Centronics and IEEE/488/Centronics/sound chips "Z8038"; empirically (boot ROM register usage + Pleban's emulator) the keyboard channel is a **Z8036 CIO** register file. Recorded as a spec-vs-ROM discrepancy; the ROM behaviour wins.
 
 ### 1.6 Software
 - **Coherent v0.7.3** (some 0.7.2), Mark Williams clean-room Unix clone, ~V7. Four floppies: lo-res boot, hi-res boot, common volumes 2-3. [C]
@@ -281,28 +295,32 @@ sandbox, do the thing, run the gates, push, go home).
   knowledge — if they carry font/console data, document; if not, close
   the item.
 
-**6a — lo-res graphics (fork on the Q5 chip identity).**
+**6a — lo-res graphics (fork on whether Coherent targets the color option).**
 
-- 6a-1. Q5 resolution by trace. Boot the committed Vol1.Low.Res image on
-  the lores config (hd AND floppy both Vol1.Low.Res per the rootdev
-  lesson) and trace EVERY register select written to CRTC port 0x0410,
-  data to 0x0412, strobes to 0x0418, through kernel boot into the
-  single-user shell. Classify: writes confined to R0-R17 in strict
-  6845/6545-1 fashion → the console card is a 6545-1 and the 8563 claim
-  is retired; any access to the extended register space (R18+,
-  8563-style R25-R36 block copy/fill/attribute commands) → a real 8563
-  model is required. *Gate: a register-usage table in docs/07 with the
-  Q5 verdict recorded [C].*
-- 6a-2 (6545-1 branch). Attribute-byte decoding and rendering in
-  c900/video/lores.py (boot attr 0x20 pinned in 4b; decode colour/reverse
-  semantics empirically from what Coherent writes). The card is
-  documented as 6545-1 + interleaved char/attr VRAM, Q5 closed.
-  *Gate: tests assert attribute effects on rendered output.*
-- 6a-3 (8563 branch). Full MOS 8563 VDC model: 37 registers, 16 KB
-  VRAM, attribute modes, block copy/fill (the 8563's own DMA-style
+Q5 is resolved at the document level (Hughes spec, §1.3 above): the
+0x0410/12/18 console card is the option-B MONOCHROME character display,
+and the 8563 is the option-C COLOR card at I/O 0x0180-0x01FF with
+bus-isolated VRAM. What the trace bite must now decide is purely: do the
+Coherent disks ever drive the color option?
+
+- 6a-1. Color-option census by trace. Boot the committed Vol1.Low.Res
+  image on the lores config (hd AND floppy both Vol1.Low.Res per the
+  rootdev lesson) and log ALL traffic to (a) the 8563 block
+  0x0180-0x01FF and (b) the console CRTC ports 0x0410/0x0412/0x0418.
+  Zero 8563-block traffic → the color option is not exercised by
+  surviving software, 6a-3 is retired, Q5 fully closed. *Gate: a
+  register-usage table in docs/07 with the verdict recorded [C].*
+- 6a-2 (always). Attribute-byte decoding and rendering in
+  c900/video/lores.py. Semantics are IBM-MDA-style per the spec
+  (reverse, flash, underline, half-brightness; boot attr 0x20 pinned
+  in 4b) — decode the exact bit meanings empirically from what Coherent
+  writes. *Gate: tests assert attribute effects on rendered output.*
+- 6a-3 (only if 6a-1 finds 8563 traffic). Full MOS 8563 VDC model:
+  37 registers, bus-isolated 16 KB VRAM behind the chip ports,
+  attribute modes, block copy/fill (the 8563's own DMA-style
   operations), validated against C128 emulator behaviour (the chip
   reached production in the C128; well-documented). Wire at
-  0x0410/0x0412/0x0418. *Gate: Coherent lo-res boot uses the extended
+  0x0180-0x01FF. *Gate: Coherent lo-res software drives the extended
   path; block copy/fill round-trip tests green.*
 - 6a-4 (either branch). The 0x0418 strobe role (0x00 setup / 0x28
   post-init, [TBD 4c]) is re-examined with the Coherent driver traffic in
@@ -357,12 +375,12 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
 | ID | Question | Resolution path |
 |---|---|---|
 | Q1 | Exact memory map and I/O port assignments | **Largely resolved 2026-12-05, milestone 3a — see docs/07-memory-map.md** (PHK PyReveng3 RE + boot ROM disassembly); remaining TBDs tracked there |
-| Q2 | Actual prototype clock rate (6 vs 10 MHz) | surviving hardware notes |
+| Q2 | Actual prototype clock rate (6 vs 10 MHz) | **Largely resolved 2026-12-06 [S — Hughes spec Rev 1.5: 6 MHz CPU, 24 MHz APU option]**; code default switch pending |
 | Q3 | Floppy controller register interface | PyReveng3 CBM900 example |
 | Q4 | Hi-res blitter chipset and register interface | board-level RE; Tier 1 approximation may be permanent |
-| Q5 | 8563 vs 6545-1 across configs (lo-res vs server boot disks) | boot ROM detects hi-res (0x3E probe) / lo-res (0x37 probe) / serial at reset; VDC 8563 ports 0x0410/12/18 pinned (docs/07); disk variants confirm |
+| Q5 | 8563 vs 6545-1 across configs (lo-res vs server boot disks) | **Resolved at the document level 2026-12-06 [S — Hughes spec §2.1.4/§3.12]: the 8563 is the option-C low-cost COLOR card at I/O 0x0180-0x01FF with bus-isolated VRAM; the 0x0410/12/18 console card is the option-B monochrome character display (6545-1, VRAM at physical 0x37).** Remaining empirical step (6a-1): do the Coherent disks ever target the color option? |
 | Q6 | APU presence in shipped prototypes; Coherent usage | software archaeology |
-| Q7 | Server serial mux hardware (UART type, port count) | brochures, datamuseum.dk |
+| Q7 | Server serial mux hardware (UART type, port count) | **Largely resolved 2026-12-06 [S — Hughes §2.1.1/§3.12]: two Z8030 SCC ports in the HiRes system, four in the character-mode system (Aux1-Aux4 Z8030s at 0x0300-0x037F, 0x0380-0x03FF, 0x0600-0x067F, 0x0680-0x06FF); LAN controller at 0x0700-0x07FF** |
 
 ## 6. Sources
 
@@ -375,5 +393,5 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
 - github.com/bsdphk/PyReveng3 (FDC RE)
 - bitsavers Z8000 CPU Technical Manual (Mar81)
 
-*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console). v1.6.1 (4a): the 6545-1 CRTC register model landed (c900/video/crtc6545.py + tests/test_crtc6545.py); docs/07's HD6845_PARAMS entry count corrected to 16.* v1.7 (4b): console card wired — CRTC ports 0x0410/0x0412/0x0418 into the 4a model, character VRAM region at physical 0x370000 (empirically re-pinned; the 0x3A window is unused by the boot console), make_machine(config='lores'), screen renderer; gate met (banner renders from video RAM).* v1.8 (4c): the hi-res video card landed — bitmap VRAM at physical 0x3E0000 (0x19000 bytes, 1024x800 1bpp), chargen extraction (ROM 0x45FE, 66-byte records, word 4 = (code << 8) | 0x0010, pixel words 9..30), template-match renderer (64x24, rows at +0x1200 + n*0x1000, 128-byte scanlines), make_machine(config='hires'); putchar's three-driver dispatch pinned (0x20cc glyph / 0x420c lo-res / 0x0bc8 serial); the glyph console's 1:0x614 cursor is byte-shuffled NSPSEG — genuine ROM behaviour; gate met (typed 'a' echoes on screen).* v1.9 (5a): the PDMAC disk card landed — shared doorbell 0x0500-0x05FF, armed SASI command blocks (hd at 0x080000, floppy at +0x10), Pleban completion statuses, LBA-flat image container (612-cyl pin closes the 612/616 TBD), make_machine(hd_image=...); gate met (the ROM's manual-boot path reads the boot block, lba 2 → 0x080400).* *v1.10 (5b): Coherent kernel boot gate met — the real Vol 1 image validates at LBA 2, chain-loads through the PDMAC, and the kernel banner prints on the SCC console; the kernel's own doorbell commands and its idle HALT (pc 0x300fc2, awaiting the CT3/VI interrupt, 5c) are pinned in tests/test_boot_coherent.py.* *v1.10.1 (5c WIP): interrupt machinery landed — the native CPU's level-sensitive VI line (request_vi/_deliver_vi, per-vector PC slots at psap+0x3C+2*vec, vector 0 = fixed VI entry), the CIO Tier-2 register file (reset latch, CT3 timer, keyboard Port A interrupt) and the SCC Tier-3 register model with the Ch-B Rx interrupt; board VI priority keyboard > CT3 > SCC Rx > disk. The syscall-trap blocker is resolved: PSAPOFF carries the full 16-bit offset and PSA entries store the PC as TWO WORDS (PC-seg bits 14:8 + PC-off), not a packed long [S: Pleban cpu.c]. The kernel now enters its syscall handler with the segment intact; the login/shell gate stays open (docs/07 §15).* *v1.11 (5c): the success gate is met — interrupt delivery (VI line, CT3 timer, SCC Rx, disk vector 0x80) carries the kernel past its idle HALT; init's single-user `# ` prompt, getty's `Coherent login: ` banner and a root login to a `# ` shell prompt are exercised in tests/test_login_shell.py; suite totals now 677 checks across 15 suites (fresh clone: 606 pass, 71 real-ROM-gated checks skip).*
+*Spec v1.6, 2026-12-06 — v1.5 at 3f-prep. v1.6 (3f): Z8036 CIO Tier 1 and Z80C30 SCC Tier 2 landed; the getchar keyboard protocol is pinned to CIO1 ports 0x0011/0x001B/0x001F; the monitor-menu bite is re-scoped as video-gated (the ROM draws its interactive menu through the hi-res console, putchar 0x0fc2 → HiResPutChar 0x20cc, while boot messages go to the SCC serial console). v1.6.1 (4a): the 6545-1 CRTC register model landed (c900/video/crtc6545.py + tests/test_crtc6545.py); docs/07's HD6845_PARAMS entry count corrected to 16.* v1.7 (4b): console card wired — CRTC ports 0x0410/0x0412/0x0418 into the 4a model, character VRAM region at physical 0x370000 (empirically re-pinned; the 0x3A window is unused by the boot console), make_machine(config='lores'), screen renderer; gate met (banner renders from video RAM).* v1.8 (4c): the hi-res video card landed — bitmap VRAM at physical 0x3E0000 (0x19000 bytes, 1024x800 1bpp), chargen extraction (ROM 0x45FE, 66-byte records, word 4 = (code << 8) | 0x0010, pixel words 9..30), template-match renderer (64x24, rows at +0x1200 + n*0x1000, 128-byte scanlines), make_machine(config='hires'); putchar's three-driver dispatch pinned (0x20cc glyph / 0x420c lo-res / 0x0bc8 serial); the glyph console's 1:0x614 cursor is byte-shuffled NSPSEG — genuine ROM behaviour; gate met (typed 'a' echoes on screen).* v1.9 (5a): the PDMAC disk card landed — shared doorbell 0x0500-0x05FF, armed SASI command blocks (hd at 0x080000, floppy at +0x10), Pleban completion statuses, LBA-flat image container (612-cyl pin closes the 612/616 TBD), make_machine(hd_image=...); gate met (the ROM's manual-boot path reads the boot block, lba 2 → 0x080400).* *v1.10 (5b): Coherent kernel boot gate met — the real Vol 1 image validates at LBA 2, chain-loads through the PDMAC, and the kernel banner prints on the SCC console; the kernel's own doorbell commands and its idle HALT (pc 0x300fc2, awaiting the CT3/VI interrupt, 5c) are pinned in tests/test_boot_coherent.py.* *v1.10.1 (5c WIP): interrupt machinery landed — the native CPU's level-sensitive VI line (request_vi/_deliver_vi, per-vector PC slots at psap+0x3C+2*vec, vector 0 = fixed VI entry), the CIO Tier-2 register file (reset latch, CT3 timer, keyboard Port A interrupt) and the SCC Tier-3 register model with the Ch-B Rx interrupt; board VI priority keyboard > CT3 > SCC Rx > disk. The syscall-trap blocker is resolved: PSAPOFF carries the full 16-bit offset and PSA entries store the PC as TWO WORDS (PC-seg bits 14:8 + PC-off), not a packed long [S: Pleban cpu.c]. The kernel now enters its syscall handler with the segment intact; the login/shell gate stays open (docs/07 §15).* *v1.11 (5c): the success gate is met — interrupt delivery (VI line, CT3 timer, SCC Rx, disk vector 0x80) carries the kernel past its idle HALT; init's single-user `# ` prompt, getty's `Coherent login: ` banner and a root login to a `# ` shell prompt are exercised in tests/test_login_shell.py; suite totals now 677 checks across 15 suites (fresh clone: 606 pass, 71 real-ROM-gated checks skip).* *v1.12: milestone 6 broken into bites (6-prep kernel font, 6a lo-res color-option census, 6b blitter port census).* *v1.13 (6a WIP, documentation): the Frank Hughes System Hardware Specification Rev 1.5 (3/22/85) full text ingested — Q5 resolved at the document level (three display options: A bitmap 0x3E/0x3F with MSB-first pixel order, B mono character 6545-1 + VRAM 0x37 + IBM-MDA attributes, C color 8563 at I/O 0x0180-0x01FF with bus-isolated VRAM), Q2 largely resolved (6 MHz CPU), the full normal I/O map (0x0400-0x04FF house/video config registers; LAN controller 0x0700-0x07FF), Q7 resolved (Z8030 Aux1-4 serial + 4 ports in character-mode systems), DMA command-block law (byte-12 0xFF validity, first-controller interrupt blocking, physical DMA addresses, tape controller at 0x080020), the Z8010 A8/A9-untranslated 1KB-granularity pin, sound (CIO CT2 at 750 kHz, PB0), TOD (MSM52831 software bit-bang protocol) and single-step (0x201 latch, NVI on the second instruction); the Z8038/Z8036 chip-designation discrepancy recorded (ROM behaviour wins). New pins recorded with [S] marks; code changes (6 MHz default, etc.) are pending bites.*
 
