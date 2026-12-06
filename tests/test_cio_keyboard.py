@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""Z8036 CIO + keyboard input suite (milestone 3f).
+"""Z8036 CIO + SCC suite (milestone 5c, Tier 2/3 rewrite).
 
-Validates the Tier 1 CIO model (c900/cio.py): the zero-read
-register-file contract that the boot ROM's "CIO1 (U78) register
-test" relies on, the CIO1 keyboard channel protocol that the
-ROM's getchar (0x104a) drives (poll port 0x0011 bit 1, read key
-from 0x001B, aux status at 0x001F), and the CIO2 block placement
-around the Z8010 MMU SIO port-lows 0xF8/0xFC.
+Validates the Tier 2 CIO model (c900/cio.py): the register-file and
+reset-latch contract that makes the boot ROM's "CIO1 (U78)
+register test" pass against a live file (every register except the
+MICR reads 0x00 until software writes the MICR with bit 0 clear),
+the CIO1 keyboard channel the Coherent kernel's kb driver services
+from the Port A interrupt (PACS at port 0x0011, key data PADATA at
+0x001B, aux status PCDATA at 0x001F), the CT3 counter-timer's
+command/status semantics, and the CIO2 block placement around the
+Z8010 MMU SIO port-lows 0xF8/0xFC.
 
-Also validates the Tier 2 SCC (c900/serial.py): RR0 Tx-empty
-status, WR2/RR2 vector readback, channel A data capture.
+Also validates the Tier 3 SCC (c900/serial.py): RR0 idle status,
+the WR0 register-pointer (Point High) semantics, WR2/RR2 vector
+readback and the channel-B Rx vector modification, transmit
+capture on WR8, and the harness send()/RR8 receive path.
 
-The machine-level inject gate boots the real EPROMs and drives
-getchar to completion; it is skipped when the boot ROM dumps are
-absent (they are not committed; see docs/07 §1).
+The machine-level gate boots the real EPROMs and asserts the
+ROM's own CIO1/CIO2/SCC register tests report OK; it is skipped
+when the boot ROM dumps are absent (they are not committed; see
+docs/07 §1).
 
 Stdlib only, house conventions.
 """
@@ -25,8 +31,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(
     os.path.abspath(__file__)), '..'))
 
 from c900.cio import (Z8036CIO, CIO2_RANGES, KBD_STATUS, KBD_DATA,
-                      KBD_AUX, KEY_READY)
-from c900.serial import SccConsole, SCC_STATUS, SCC_VECTOR, SCC_DATA, TX_EMPTY
+                      KBD_AUX, REG_MICR, REG_PAIV, REG_PACS,
+                      REG_CSC, REG_PADATA, REG_TC_MSB, REG_TC_LSB,
+                      MICR_MIE, CS_IUS, CS_IE, CS_IP, CS_GCB,
+                      CS_TCB, AUX_ACCEPT)
+from c900.serial import (SccConsole, SCC_STATUS, SCC_DATA,
+                         RR0_IDLE, RX_READY, TX_EMPTY, SCC_BASE)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROM_DIR = os.path.join(HERE, '..', 'assets', 'roms')
@@ -52,40 +62,64 @@ def skip(label):
     print('SKIP: %s (boot ROMs not in assets/roms/)' % label)
 
 
-def test_zero_read_contract():
-    """Every CIO read returns 0x00 outside the keyboard channel."""
-    for dev, name in ((Z8036CIO(name='C1', keyboard=False), 'CIO2'),
-                      (Z8036CIO(name='C1', keyboard=True), 'CIO1')):
-        for port in (0x0001, 0x0003, 0x0011, 0x0041, 0x004F, 0x007F):
-            if name == 'CIO1' and port in (KBD_STATUS, KBD_DATA, KBD_AUX):
-                continue    # keyboard channel: separate checks
-            dev.write(0, port, 0xA5)          # writes are logged...
-            check('%s port 0x%04x reads 0x00 after write' % (name, port),
-                  dev.read(0, port) == 0x00)  # ...but not read back
+def test_register_file_and_reset_latch():
+    """Tier 2: a real register file behind the reset latch."""
+    c = Z8036CIO(name='C2', keyboard=False)
+    check('fresh chip is in reset', c.in_reset is True)
+    check('MICR reads back while in reset',
+          c.read(0, 0x0001) == 0x00)     # reg 0: not latched
+    c.write(0, 0x0013, 0xA5)             # reg 9: plain register
+    check('non-MICR reads 0x00 while in reset',
+          c.read(0, 0x0013) == 0x00)
+    c.write(0, 0x0001, 0x81)             # MICR: MIE + reset bit set
+    check('MICR write with bit0 set holds reset',
+          c.in_reset is True)
+    c.write(0, 0x0001, 0x80)             # MICR bit0 clear: leave
+    check('MICR write with bit0 clear leaves reset',
+          c.in_reset is False)
+    c.write(0, 0x0013, 0xA5)
+    check('register write stores and reads back',
+          c.read(0, 0x0013) == 0xA5)
+    c.write(0, 0x0005, 0x08)             # reg 2: PAIV
+    check('PAIV stores and reads back (vector 8)',
+          c.read(0, 0x0005) == 0x08
+          and c.regs[REG_PAIV] == 0x08)
+    c.write(0, 0x0035, 0x27)             # reg 0x1A: TC msb
+    c.write(0, 0x0037, 0x10)             # reg 0x1B: TC lsb
+    check('CT3 time constant stores',
+          c.regs[REG_TC_MSB] == 0x27 and c.regs[REG_TC_LSB] == 0x10)
 
 
 def test_keyboard_channel():
-    """getchar protocol: poll 0x11 bit 1, key at 0x1B, aux at 0x1F."""
+    """kb driver protocol: PACS at 0x11, key at 0x1B, aux 0x1F.
+
+    press() latches the key AND raises the PACS interrupt-pending
+    bit (the kernel services Port A from the interrupt); reading
+    PADATA returns the key and consumes it (clears ready + IP);
+    reading PCDATA reports accept status while a key is latched."""
     k = Z8036CIO(name='C1', keyboard=True)
-    check('idle status port reads 0x00', k.read(0, KBD_STATUS) == 0x00)
+    k.write(0, 0x0001, 0x00)             # leave reset
+    check('idle PACS reads 0x00', k.read(0, KBD_STATUS) == 0x00)
     k.press('\r')
-    check('key ready reported as bit 1 (0x02)',
-          k.read(0, KBD_STATUS) == KEY_READY)
-    check('data port hands the 7-bit key code',
+    check('press raises the PACS IP bit (0x20)',
+          k.read(0, KBD_STATUS) == CS_IP)
+    check('aux status reports accept while latched',
+          k.read(0, KBD_AUX) == AUX_ACCEPT)
+    check('PADATA hands the 7-bit key code',
           k.read(0, KBD_DATA) == 0x0D)
-    check('reading the data port consumes the key',
+    check('reading PADATA consumes the key and clears IP',
           k.read(0, KBD_STATUS) == 0x00)
-    check('empty data port reads 0x00', k.read(0, KBD_DATA) == 0x00)
-    k.press('~')                        # 0x7E: ROM masks 0x7F
+    check('empty PADATA falls back to register read-back',
+          k.read(0, KBD_DATA) == 0x00)
+    k.press('~')                          # 0x7E: ROM masks 0x7F
     check('key code masked to 7 bits',
           k.read(0, KBD_DATA) == 0x7E)
     k.press('A')
-    k.press('B')
-    check('aux status port bit 2 clear (accept)',
-          k.read(0, KBD_AUX) == 0x00)
-    check('keys are delivered in order',
-          k.read(0, KBD_DATA) == ord('A')
-          and k.read(0, KBD_DATA) == ord('B'))
+    check('first queued key hands out at PADATA',
+          k.read(0, KBD_DATA) == ord('A'))
+    k.press('B')                          # queued after the consume
+    check('second key hands out after the first is consumed',
+          k.read(0, KBD_DATA) == ord('B'))
     try:
         k2 = Z8036CIO(name='C2', keyboard=False)
         k2.press('x')
@@ -94,11 +128,64 @@ def test_keyboard_channel():
         check('press on a keyboard-less CIO raises', True)
 
 
-def test_write_logging():
+def test_pacs_command_nibble():
+    """PACS writes apply the Z8036 command nibble to the IP/IUS/IE
+    bits rather than storing raw (the kernel's acknowledge strobe
+    is a 'clear IP' command 0x20)."""
     k = Z8036CIO(name='C1', keyboard=True)
-    k.write(0, 0x0011, 0x20)            # getchar's strobe [C]
-    check('strobes to the status port are logged, not stateful',
-          k.writes.get(0x0011) == 0x20 and k.read(0, KBD_STATUS) == 0x00)
+    k.write(0, 0x0011, 0xC0)             # command 6: set IE
+    check('command 6 sets the IE bit',
+          k.regs[REG_PACS] == CS_IE)
+    k.write(0, 0x0011, 0x80)             # command 4: set IP
+    check('command 4 sets the IP bit',
+          k.regs[REG_PACS] == (CS_IE | CS_IP))
+    k.write(0, 0x0011, 0x20)             # command 1: clear IP+IUS
+    check('command 1 clears IP and IUS',
+          k.regs[REG_PACS] == CS_IE)
+    check('PACS strobes are logged in .writes',
+          k.writes.get(0x0011) == 0x20)
+
+
+def test_ct3_counter_timer():
+    """CSC command semantics + the tick accumulator -> IP."""
+    k = Z8036CIO(name='C1', keyboard=True)
+    k.write(0, 0x0001, MICR_MIE)         # leave reset, MIE on
+    k.write(0, 0x003D, 0x80)            # mode: continuous
+    k.write(0, 0x0019, 0x80)             # command 4: set IP
+    check('CSC command 4 sets the CT3 IP',
+          k.regs[REG_CSC] & CS_IP)
+    k.write(0, 0x0019, 0x20)             # command 1: clear IP
+    check('CSC command 1 clears the CT3 IP',
+          not (k.regs[REG_CSC] & CS_IP))
+    # software trigger (TCB) starts the counter
+    k.write(0, 0x0019, 0x02)
+    check('TCB software trigger starts the counter',
+          k.ct3_running is True)
+    # time constant 0x0004 -> period tc>>1 = 2 -> clamped to min
+    k.write(0, 0x0035, 0x00)
+    k.write(0, 0x0037, 0x04)
+    k.tick(2000)                          # >= _TICK_MIN
+    check('tick accumulator raises the CSC IP at expiry',
+          k.regs[REG_CSC] & CS_IP)
+    k.write(0, 0x0019, 0xC0)             # command 6: set CT3 IE
+    check('ct3_interrupt reports vector 0 when CTIV is 0',
+          k.ct3_interrupt() == 0)
+
+
+def test_interrupt_model():
+    """pa_interrupt gates on PACS IP & IE & MICR MIE."""
+    k = Z8036CIO(name='C1', keyboard=True)
+    k.write(0, 0x0001, MICR_MIE)
+    k.write(0, 0x0005, 0x08)             # PAIV = 8
+    k.press('a')
+    check('pa_interrupt None without PACS IE',
+          k.pa_interrupt() is None)
+    k.write(0, 0x0011, 0xC0)             # set IE
+    check('pa_interrupt returns the PAIV vector (8)',
+          k.pa_interrupt() == 8)
+    k.write(0, 0x0011, 0x20)             # clear IP (command 1)
+    check('pa_interrupt None once IP is cleared',
+          k.pa_interrupt() is None)
 
 
 def test_cio2_ranges():
@@ -112,26 +199,61 @@ def test_cio2_ranges():
           0x00F8 not in covered and 0x00FC not in covered)
 
 
-def test_scc_tier2():
-    """RR0 Tx-empty, WR2/RR2 vector readback, channel A data."""
+def test_scc_tier3():
+    """RR0 idle status, WR0 pointer semantics, vector, Tx/Rx."""
     s = SccConsole()
-    check('RR0 reads Tx-empty 0x04', s.read(0, SCC_STATUS) == TX_EMPTY)
-    check('RR2 reads the vector back before any write',
-          s.read(0, SCC_VECTOR) == 0x00)
-    s.write(0, SCC_VECTOR, 0x14)         # the boot ROM's WR2 value [C]
-    check('RR2 reads back the WR2 vector',
-          s.read(0, SCC_VECTOR) == 0x14)
+    check('RR0 reads the idle status 0x6C',
+          s.read(0, SCC_STATUS) == RR0_IDLE, hex(s.read(0, SCC_STATUS)))
+    check('idle RR0 has no Rx char', not (s.read(0, SCC_STATUS) & RX_READY))
+    # WR0 register pointer: low 3 bits select the next access
+    s.write(0, SCC_STATUS, 0x02)         # point at WR2
+    s.write(0, SCC_STATUS, 0x14)         # the ROM's WR2 vector [C]
+    s.write(0, SCC_STATUS, 0x02)         # re-point (a write consumes it)
+    check('WR2 vector reads back via RR2 (pointer consumed)',
+          s.read(0, SCC_STATUS) == 0x14)
+    check('RR2 via port-addressed reg 2 also reads the vector',
+          s.read(0, 0x0105) == 0x14)
+    # WR0 Point High (command 1) selects the upper register file
+    s.write(0, SCC_STATUS, 0x09)         # 0x08|1: point at WR9
+    s.write(0, SCC_STATUS, 0x00)
+    check('Point High reaches WR9 (read-back)',
+          s.ch[0].wr[9] == 0x00)
+    # WR8 channel B transmits to the console transcript
     s.write(0, SCC_DATA, ord('A'))
     s.write(0, SCC_DATA, ord('\n'))
-    check('channel A data writes are captured',
+    check('channel B WR8 writes are captured',
           s.text().endswith('A\n'))
-    check('RR0 keeps reporting Tx-empty after transmit',
-          s.read(0, SCC_STATUS) == TX_EMPTY)
+    check('RR0 keeps idle status after transmit',
+          s.read(0, SCC_STATUS) == RR0_IDLE)
     check('RR8 with no injected char reads 0x00',
           s.read(0, SCC_DATA) == 0x00)
     s.send('Z')
+    check('RR0 reports the Rx char waiting',
+          s.read(0, SCC_STATUS) == (RR0_IDLE | RX_READY))
     check('harness-injected char arrives once at RR8',
-          s.read(0, SCC_DATA) == ord('Z') and s.read(0, SCC_DATA) == 0x00)
+          s.read(0, SCC_DATA) == ord('Z')
+          and s.read(0, SCC_DATA) == 0x00)
+
+
+def test_scc_interrupt_model():
+    """rxb_int gates on WR9 MIE + a char + WR1 Rx-int bits; the
+    vector is modified for the Ch-B Rx source (status-low)."""
+    s = SccConsole()
+    s.send('x')
+    check('rxb_int off without WR9 MIE', s.rxb_int() is False)
+    s.write(0, SCC_STATUS, 0x09)         # WR0 Point High: WR9
+    s.write(0, SCC_STATUS, 0x08)         # WR9: MIE
+    check('rxb_int off without WR1 Rx int bits',
+          s.rxb_int() is False)
+    s.write(0, SCC_STATUS, 0x01)         # WR0: point at WR1
+    s.write(0, SCC_STATUS, 0x10)         # WR1: Rx int on first char
+    check('rxb_int pending once MIE + WR1 + char',
+          s.rxb_int() is True)
+    s.write(0, SCC_STATUS, 0x02)         # WR0: point at WR2
+    s.write(0, SCC_STATUS, 0x40)         # vector base 0x40
+    v = s.scc_vector()
+    check('status-low vector modified for Ch-B Rx (0x44)',
+          v == 0x44, hex(v))
 
 
 def test_machine_wiring():
@@ -152,63 +274,57 @@ def test_machine_wiring():
                     if isinstance(dev, Z8036CIO) and not dev.keyboard)
     check('CIO2 attached around the MMU SIO ports',
           ranges == sorted(CIO2_RANGES), str(ranges))
+    scc = [dev for (lo, hi), dev in bus.devices.items()
+           if isinstance(dev, SccConsole)]
+    check('the SCC console is attached at its port block',
+          len(scc) == 1 and scc[0] is board.scc_console)
 
 
-def test_real_rom_inject_gate():
-    """Boot the real EPROMs and drive getchar to completion.
-
-    The ROM's diagnostics mainline calls getchar twice after the
-    "CIO1 (U78) register test" banner; two injected CRs must both
-    be consumed [C: 0x04be/0x04c8 call sites, return 0x04c4/0x04ce].
-    """
+def test_real_rom_gate():
+    """Boot the real EPROMs (server config): the ROM's own
+    register tests must report OK against the live Tier-2 CIO
+    register files and the Tier-3 SCC, and the machine must reach
+    the kernel's idle park."""
     if not HAVE_ROMS:
-        skip('keyboard inject gate')
+        skip('ROM register-test gate')
         return
     from c900.machine import make_machine
-    cpu, bus, board = make_machine(
-        boot_roms=(ROM_LO, ROM_HI), ram_kb=1024)
-    steps = 0
-    while steps < 7_000_000 and cpu.pc != 0x107a:   # getchar wait loop
-        cpu.step()
-        steps += 1
-    check('boot reaches the getchar wait loop (pc=0x107a)',
-          cpu.pc == 0x107a, 'pc=%04x' % cpu.pc)
+    cpu, bus, board = make_machine(boot_roms=(ROM_LO, ROM_HI),
+                                   ram_kb=1024)
+    last, same = None, 0
+    for _ in range(12_000_000):
+        board.step()
+        if cpu.halt:
+            break
+        if cpu.pc == last:
+            same += 1
+        else:
+            last, same = cpu.pc, 0
+        if same > 300_000 and cpu.step_count > 3_000_000:
+            break
     text = board.scc_console.text()
-    check('diagnostics banner on the serial console',
-          'Commodore C900 diagnostics V1.0 (6/14/85)' in text
-          and 'Memory test: 1024K OK' in text
-          and 'CIO1 (U78) register test:' in text)
-    board.keyboard.press('\r')
-    hit = None
-    for i in range(400_000):        # getchar #1 returns to 0x04c4
-        pc = cpu.pc
-        cpu.step()
-        if pc == 0x04c4:
-            hit = i
-            break
-    check('first CR consumed by getchar (return to 0x04c4)',
-          hit is not None)
-    board.keyboard.press('\r')
-    hit2 = None
-    for i in range(400_000):        # getchar #2 returns to 0x04ce
-        pc = cpu.pc
-        cpu.step()
-        if pc == 0x04ce:
-            hit2 = i
-            break
-    check('second CR consumed by getchar (return to 0x04ce)',
-          hit2 is not None)
+    check('CIO1 (U78) register test: OK', 'CIO1 (U78) register test: OK'
+          in text, repr(text[:200]))
+    check('CIO2 (U66) register test: OK', 'CIO2 (U66) register test: OK'
+          in text)
+    check('SCC  (U74) register test: OK', 'SCC  (U74) register test: OK'
+          in text)
+    check('machine reaches the kernel idle park (pc 0x300fc2)',
+          cpu.pc == 0x300fc2, 'pc=%06x' % cpu.pc)
 
 
 def main():
-    test_zero_read_contract()
+    test_register_file_and_reset_latch()
     test_keyboard_channel()
-    test_write_logging()
+    test_pacs_command_nibble()
+    test_ct3_counter_timer()
+    test_interrupt_model()
     test_cio2_ranges()
-    test_scc_tier2()
+    test_scc_tier3()
+    test_scc_interrupt_model()
     test_machine_wiring()
-    test_real_rom_inject_gate()
-    print('CIO keyboard suite (3f)  pass: %d   fail: %d   skip: %d'
+    test_real_rom_gate()
+    print('CIO keyboard suite (5c)  pass: %d   fail: %d   skip: %d'
           % (PASS, FAIL, SKIPPED))
     if FAIL:
         sys.exit(1)

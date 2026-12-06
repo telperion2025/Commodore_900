@@ -57,7 +57,7 @@ def skip(name):
 
 def test_port_protocol():
     """ROM's CRTC init: strobe 0x00, R0-R15 via select/data, strobe
-    0x28 [C — ROM 0x4232-0x4276 port trace]."""
+    0.28 [C — ROM 0x4232-0x4276 port trace]."""
     v = LoresConsole()
     v.write(0, LORES_STROBE_PORT, 0x00)
     for (rv) in ROM_HD6845_PARAMS:
@@ -154,10 +154,17 @@ def test_renderer():
 
 
 def test_lores_gate():
-    """Real-ROM gate: boot the lores config, run to the getchar
-    wait, render the screen from video RAM and assert the banner
-    [C — the diagnostics console goes to the video screen when the
-    probe answers (NSPOFF=2)]."""
+    """Real-ROM gate: boot the lores config and render the ROM's
+    diagnostics from video RAM [C — the diagnostics console goes
+    to the video screen when the probe answers (NSPOFF=2)].
+
+    Tier-2 note (5c): the CIO register tests now PASS against the
+    live register files, so the ROM no longer drops into the
+    "Manual boot required" failure handler — it runs straight
+    through the diagnostics to "Automatic boot in progress" and
+    chain-loads Coherent from the attached disk [C: 5c boot
+    traces; the interactive monitor is only reached when a
+    diagnostic fails]."""
     if not HAVE_ROMS:
         skip('lores boot gate')
         return
@@ -166,30 +173,35 @@ def test_lores_gate():
                                    boot_roms=(ROM_LO, ROM_HI))
     check('board.video is the console', board.video is not None)
     steps = 0
-    while steps < 7_000_000:
+    text = ''
+    while steps < 9_000_000:
         board.step()
         steps += 1
-        if cpu.pc in (0x107a, 0x107c, 0x107e) and steps > 5_000_000:
-            break
-    text = board.video.text_joined()
+        if steps % 100_000 == 0:
+            text = board.video.text_joined()
+            if 'Automatic boot in progress' in text:
+                break
     lines = text.split('\n')
-    check('boot reaches the getchar gate',
-          cpu.pc in (0x107a, 0x107c, 0x107e))
+    check('boot reaches the automatic-boot line',
+          'Automatic boot in progress' in text,
+          'steps=%d pc=%06x' % (steps, cpu.pc))
     check('screen has 25 rows', len(lines) == 25, str(len(lines)))
     check('banner renders from video RAM',
           'Commodore C900 diagnostics V1.0 (6/14/85)' in text,
           repr(lines[1][:50]))
     check('memory-test line renders',
           'Memory test: 1024K OK' in text)
-    check('CIO register-test line renders',
-          'CIO1 (U78) register test:' in text)
+    check('CIO1 register-test line renders OK',
+          'CIO1 (U78) register test: OK' in text)
+    check('CIO2 register-test line renders OK',
+          'CIO2 (U66) register test: OK' in text)
     # CRTC was programmed by the ROM through the ports
     check('ROM programmed CRTC R1/R6',
           board.video.crtc.regs[1] == 0x50 and
           board.video.crtc.regs[6] == 0x19)
     # cursor sits past the last text (blink position)
     check('CRTC cursor advanced past the text',
-          board.video.crtc.cursor_address >= 3 * 80,
+          board.video.crtc.cursor_address >= 7 * 80,
           hex(board.video.crtc.cursor_address))
 
 

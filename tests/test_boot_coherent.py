@@ -13,8 +13,11 @@ kernel prints its banner on the SCC console:
     Coherent (914K, 10752) Version 0.7.2
 
 The suite pins the committed image (size, MD5, boot-block bytes),
-then boots the real EPROMs on the bare server config, walks the
-ROM's two-keystroke "Manual boot required" gate, and checks:
+then boots the real EPROMs on the bare server config (5c: the
+Tier-2 CIO now PASSES the register tests, so the ROM's diagnostics
+run to "Automatic boot in progress" and chain-load Coherent
+unattended — no keystroke gate anymore [C: 5c boot traces]), and
+checks:
 
 - the kernel banner (and the ROM diagnostics that precede it) in
   the SCC's transmitted text [C: observed];
@@ -24,9 +27,10 @@ ROM's two-keystroke "Manual boot required" gate, and checks:
 - execution reaching the kernel's idle park: HALT with pc
   0x300fc2 (logical 0x300fc2, physical 0x80fc2 through MMU
   segment 0x30, FCW 0xd000). The Coherent kernel idles in a Z8001
-  HALT waiting for the CIO1 CT3 100 Hz timer / disk vectored
-  interrupt, which is not yet modelled [TBD: milestone 5c, see
-  docs/07 §13].
+  HALT with interrupts enabled, waiting for the CIO1 CT3 100 Hz
+  timer tick, a disk one-shot or a keyboard Port-A VI — all
+  modelled in 5c; a keystroke wakes it (the login-shell suite
+  drives a full shell session through that park) [C: 5c].
 
 Skipped when the boot ROM dumps are absent (not committed; see
 docs/07 §1). Stdlib only, house conventions.
@@ -96,22 +100,18 @@ def test_image():
 
 
 def test_kernel_boot():
-    """5b gate: the Coherent kernel boots and speaks on the console."""
+    """5b/5c gate: the Coherent kernel boots and speaks on the
+    console (unattended — the Tier-2 CIO passes the ROM's
+    register tests, so the ROM auto-boots)."""
     if not (HAVE_ROMS and os.path.exists(IMAGE)):
         skip('kernel boot gate')
         return
     cpu, bus, board = make_machine(config='server', boot_roms=(
         ROM_LO, ROM_HI))
-    injected = 0
     for _ in range(12_000_000):
         board.step()
-        if (injected < 2 and cpu.pc in (0x107a, 0x107c, 0x107e)
-                and cpu.step_count > 5_000_000):
-            board.keyboard.press(chr(0x1C))   # raw scan code CR [C]
-            injected += 1
         if cpu.halt:
             break
-    check('reached the ROM two-keystroke gate', injected == 2)
     scc = [d for d in bus.devices.values()
            if isinstance(d, SccConsole)][0]
     text = scc.text()
@@ -119,6 +119,9 @@ def test_kernel_boot():
           'Commodore C900 diagnostics V1.0 (6/14/85)' in text)
     check('memory test line on console',
           'Memory test: 1024K OK' in text)
+    check('CIO register tests pass (Tier-2 register files)',
+          'CIO1 (U78) register test: OK' in text
+          and 'CIO2 (U66) register test: OK' in text)
     check('Coherent kernel banner on console',
           'Coherent (914K, 10752) Version 0.7.2' in text, repr(text))
 
@@ -136,8 +139,8 @@ def test_kernel_boot():
           log[-1] == ('fd', 0x08, 1, 1, KERNEL_FD_DMA),
           str(log[-2:]))
 
-    # The kernel parks in a HALT awaiting the (unmodelled [TBD 5c])
-    # CIO1 CT3 timer / disk vectored interrupt.
+    # The kernel parks in a HALT awaiting the (5c: modelled) CIO1
+    # CT3 timer / disk / keyboard vectored interrupts.
     check('kernel idle park: HALT at pc 0x300fc2',
           cpu.halt and cpu.pc == KERNEL_PARK_PC,
           'halt=%s pc=%06x' % (cpu.halt, cpu.pc))

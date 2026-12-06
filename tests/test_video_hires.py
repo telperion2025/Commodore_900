@@ -10,11 +10,13 @@ screen renderer (64 columns x 24 rows, rows at window offset
 0x1200 + n*0x1000, 128-byte scanlines).
 
 The machine-level gate boots the real EPROMs on the hires config
-(the FIRST video probe at segment 0x3E answers, NSPOFF=1), renders
-the diagnostics banner from the bitmap, and presses the 'a' scan
-code: the 4c gate is that the keystroke echoes visibly on screen.
-Skipped when the boot ROM dumps are absent (not committed; see
-docs/07 §1).
+(the FIRST video probe at segment 0x3E answers, NSPOFF=1) and
+renders the diagnostics banner from the bitmap. 5c: the CIO
+register tests now pass, so the ROM auto-boots (the old 4c
+keystroke-echo gate is unreachable — keyboard interactivity now
+lives in the Coherent session and is gated by the login-shell
+suite). Skipped when the boot ROM dumps are absent (not committed;
+see docs/07 §1).
 
 Stdlib only, house conventions.
 """
@@ -191,11 +193,18 @@ def test_renderer():
 
 
 def test_hires_gate():
-    """Real-ROM gate (milestone 4c): boot the hires config — the
-    FIRST video probe at segment 0x3E answers (NSPOFF=1), the ROM
-    programs MMU 0x3A/0x3B over the window and the monitor's glyph
-    console renders boot text into the bitmap.  Press the 'a' scan
-    code and the keystroke must echo visibly on screen [C]."""
+    """Real-ROM gate (milestone 4c, 5c expectations): boot the
+    hires config — the FIRST video probe at segment 0x3E answers
+    (NSPOFF=1), the ROM programs MMU 0x3A/0x3B over the window and
+    the monitor's glyph console renders boot text into the bitmap.
+
+    Tier-2 note (5c): the CIO register tests now PASS, so the ROM
+    runs straight through the diagnostics (no "Manual boot
+    required" failure handler and no getchar wait) to the
+    automatic boot [C: 5c boot traces]. Keyboard interactivity
+    moved into the Coherent session and is gated by the
+    login-shell suite (the kernel's own font defeats the ROM
+    chargen decoder)."""
     if not HAVE_ROMS:
         skip('hires boot gate')
         return
@@ -207,36 +216,32 @@ def test_hires_gate():
     check('hires console has chargen templates',
           len(board.video.templates) == 95)
     steps = 0
-    while steps < 7_000_000:
+    text = ''
+    while steps < 9_000_000:
         board.step()
         steps += 1
-        if cpu.pc in (0x107a, 0x107c, 0x107e) and steps > 5_000_000:
-            break
-    check('boot reaches the getchar gate',
-          cpu.pc in (0x107a, 0x107c, 0x107e), hex(cpu.pc))
-    text = board.video.text_joined()
+        if steps % 100_000 == 0:
+            text = board.video.text_joined()
+            if 'Automatic boot in progress' in text:
+                break
     lines = text.split('\n')
+    check('boot reaches the automatic-boot line',
+          'Automatic boot in progress' in text,
+          'steps=%d pc=%06x' % (steps, cpu.pc))
     check('screen has 24 rows', len(lines) == 24, str(len(lines)))
     check('banner renders from the bitmap',
           'Commodore C900 diagnostics V1.0 (6/14/85)' in text,
           repr(lines[0][:50]))
     check('memory-test line renders',
           'Memory test: 1024K OK' in text)
-    check('CIO register-test line renders',
-          'CIO1 (U78) register test:' in text)
-    # Tier-1 CIO limitation: the register write/read-back test
-    # fails and the ROM waits for a key in its failure handler
-    check('CIO1 failure handler text renders',
-          'Manual boot required - hit any key twice when ready.'
-          in text)
-    # THE 4c GATE: typed key echoes on screen
-    board.keyboard.press(chr(0x1E))          # raw scan code 'a'
-    for _ in range(300_000):
-        board.step()
-    text2 = board.video.text_joined()
-    check("keystroke 'a' echoes visibly",
-          text2.split('\n')[6].startswith('a'),
-          repr(text2.split('\n')[6][:6]))
+    check('CIO1 register-test line renders OK',
+          'CIO1 (U78) register test: OK' in text)
+    check('CIO2 register-test line renders OK',
+          'CIO2 (U66) register test: OK' in text)
+    check('SCC register-test line renders OK',
+          'SCC  (U74) register test: OK' in text)
+    check('MMU test line renders OK',
+          'MMU  (U2) test: OK' in text)
 
 
 def main():
