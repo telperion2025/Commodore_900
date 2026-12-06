@@ -498,3 +498,113 @@ examples/CBM900 (PHK RE, BSD-2-Clause); MichalPleban/commodore-900-emulator
 CBM900 (DDHF); boot ROM disassembly run locally. Confidence marks per
 house conventions.*
 
+
+## 15. Milestone 5c — interrupts, user mode and the PSA decode (IN PROGRESS 2026-12-06)
+
+5c is "login: prompt, shell session" (docs/02 §5c). The first
+half of the milestone — the interrupt machinery and the kernel's
+transition to user mode — is landed and boot-verified; the work
+in progress is the post-syscall kernel path. This section records
+the findings as they were pinned (all pushed as work-in-progress
+commits; the milestone stays open until the login gate).
+
+### 15.1 The VI machinery on the native CPU [S: Pleban src/cpu.c]
+
+- The CPU exposes a level-sensitive VI line to the machine layer:
+  `request_vi(vector)` latches `vi_line`/`vi_vector`; the board
+  re-samples it every `step()` before `cpu.step()`. The accept
+  cycle (`_deliver_vi`) pushes the interrupted PC, the old FCW
+  and the device vector word (the kernel's IRET pops exactly this
+  order), loads the handler FCW from the fixed PSA VI entry
+  (psap+0x38, FCW at +2) and the handler PC from the per-vector
+  slot `psap + 0x3C + 2*vector`; **vector 0 (the clock) uses the
+  fixed VI entry's PC instead** [S: cpu.c V_BASE = 0x001E words].
+- `step()` delivers a pending VI at the instruction boundary,
+  below any pending internal/MMU trap (EPU > TRAP > SYSCALL >
+  SEGTRAP > NMI > NVI > VI), and the accept wakes a HALTed CPU
+  [S: cpu.c handle_interrupts].
+- FCW gating: the line is only taken while FCW VIE (0x1000) is
+  set — the kernel's idle HALT enables VIE and the CT3 tick
+  (vector 0, ~15000-step period in our step domain) wakes it.
+
+### 15.2 The PSA decode — the syscall-trap blocker, resolved
+
+The kernel reached user mode (ldps at 0x3008f8, descriptor at
+0x3008FE: FCW 0x9000, PC (USEG 3, offset 0) → user pc 0x030000,
+the eve icode; SC at 0x030016 executing exec("/etc/init"), the
+string at 0x03002a) and then the syscall trap looped forever:
+every step re-delivered TRAP_SYSCALL at pc 0x030018 with the PC
+never advancing. Root causes, both pinned against Pleban's cpu.c:
+
+1. **PSAPOFF carries the FULL 16-bit offset.** Our LDCTL masked
+   PSAPOFF to bits 15:8, so the kernel's PSA base decoded as
+   0x300600 while the kernel's actual PSA table lives at
+   0x300608 (physical 0x80608) — every entry read was off by 8
+   bytes. Pleban's `psap` is a plain internal-form address and
+   LDCTL case 5 stores the value raw: the PSA need not be
+   256-byte aligned [S: cpu.c exec_ldctl].
+2. **PSA entries store the PC as TWO WORDS, not a packed long.**
+   Each 8-byte entry is [reserved, FCW, PC-seg, PC-off] with the
+   7-bit segment number packed in bits 14:8 of the PC-seg word —
+   the same packing as the reset vector — and *not* the
+   register-packed form (segment in bits 31:24) used for pushed
+   PCs on the stack. Our delivery read `rd_l(entry+4)` and
+   pushed it through `set_pc_long`, which reads bits 31:24: the
+   kernel's syscall entry (PC-seg word 0x3000, PC-off 0x0a8e)
+   decoded to pc 0x0a8e — the segment was silently lost, the
+   handler never ran, and the SC re-trapped forever [S: cpu.c
+   handle_interrupts `c->pc = ((pcseg & 0x7F00) << 8) | (pcoff &
+   0xFFFF)`, cpu_reset]. Reset, `_deliver_trap`, `_deliver_vi`
+   and the VI per-vector slots all read the two-word form now.
+
+With both fixes the SC trap enters the kernel's syscall handler
+at 0x300a8e with the segment intact, and the kernel continues
+issuing fd reads (lba 1, 2, 15) past the trap.
+
+### 15.3 IRET and LDPS fixes (both were live blockers)
+
+- **IRET** follows the MAME Z7B order: pop the tag word, pop the
+  FCW (value only), pop the PC as long/word per the CURRENT
+  (handler) seg_mode, set the PC, and only THEN install the
+  popped FCW [S: MAME; C: the kernel's clock VI handler and the
+  syscall return both depend on the exact order].
+- **LDPS** (a) the immediate form (opmap handler
+  Z79_0000_0000_addr) takes its address from the instruction
+  stream (2-word segmented immediate) via fetch_addr, not from a
+  register pair — the kernel's user-mode switch at 0x3008f8 is
+  exactly this form; and (b) both the new FCW and the new PC are
+  read BEFORE change_fcw — the old order installed the user FCW
+  first, so the PC read was MMU-suppressed (A_SYS violation in
+  normal mode) and the PC loaded as 0.
+
+### 15.4 CIO Tier 2, SCC Tier 3, board VI priority
+
+Recorded with the commits: the Z8036 CIO grew its real register
+file, reset latch, CT3 counter-timer and keyboard Port A
+interrupt (the Coherent kb driver services keys from Port A —
+press() latches immediately and raises PACS IP, no poll needed);
+the Z8030 SCC grew the real hybrid register addressing with the
+per-channel WR0 pointer and the Ch-B Rx interrupt model; the
+board samples the VI daisy chain every step, keyboard Port A
+above the CT3 tick above SCC Rx above the disk one-shot
+(vector 0x80) [S: Pleban bus.c; kb.c priority]. Two 5b-era
+observations are now explained: the ROM's "CIO1 register test"
+passes against the LIVE register file because of the reset
+latch (non-MICR regs read 0 until the MICR write clears bit 0),
+and the boot needs no keystroke injection — the ROM takes the
+"Automatic boot in progress" path when the keyboard IP is never
+asserted. The old getchar two-keystroke gate test is obsolete.
+
+### 15.5 Work in progress / next
+
+- The post-syscall kernel path: after entering the handler the
+  kernel runs fd reads but the icode's exec("/etc/init") has not
+  yet completed to getty; the current frontier is diagnosing
+  the exec/mount path (rootdev=floppy, the Vol 2 image).
+- Keyboard VI (vector 8) never fires during boot because the ROM
+  leaves PACS IE cleared (the 0xE0 write) and the 0.7.2 kernel's
+  kbinit has not yet run; revisit once init/getty is reached.
+- Test debt: the cio/video/boot suites still encode Tier-1
+  semantics and the old keystroke gate and must be rewritten
+  (zero-read contract replaced, CT3/SCC Tier-2/3 coverage, the
+  auto-boot gate), plus a new ROM-gated login/shell suite.
