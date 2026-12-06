@@ -1030,6 +1030,16 @@ EXACTLY:
 - After typing the probe: `# qwertyuiop asdfghjkl` + cursor cell.
 
 This closes the 5c "all '?'" finding: the kernel console is readable
-with the second chargen. 6-prep-b wires this law into
-`c900/video/hires.py` `text()` and adds the screen-text assertion to
-`tests/test_login_shell.py`.
+with the second chargen.
+
+**Landed (6-prep-b, 2026-12-06)**: `c900/video/hires.py` carries the
+second chargen — `load_kernel_font(mem)` finds the table in a
+physical-RAM snapshot by structural signature scan (the observed
+0xA3AE6 is only a hint: space entry blank, printable entries zero in
+rows 20-24, control slots holding kernel code bytes) and
+`kernel_text()` decodes the 85x32 grid by strict template match
+(the ROM-console `text()` grid is unchanged).
+`tests/test_login_shell.py` now asserts from the decoded bitmap:
+the `# ` shell prompt at boot park (row 31 the only non-blank row),
+the `/etc/getty` echo, `Coherent login: `, `Coherent login: root`
+and the post-login `# ` prompt (13 checks).

@@ -292,7 +292,14 @@ sandbox, do the thing, run the gates, push, go home).
   against BOTH the ROM chargen and the kernel font; the 5c login-shell
   test gains a screen-text assertion (`Coherent login: ` decoded from
   the bitmap) alongside the RAM-literal one. *Gate: kernel console output
-  is readable; test asserts login text from the SCREEN.*
+  is readable; test asserts login text from the SCREEN.* **DONE
+  2026-12-06 — c900/video/hires.py gained the second chargen
+  (load_kernel_font signature scan of physical RAM + kernel_text()
+  85x32 decoder per the docs/07 §18 law; the ROM grid text() is
+  unchanged); tests/test_login_shell.py now asserts, from the decoded
+  bitmap: the `# ` shell prompt (only row 31 non-blank), the
+  `/etc/getty` echo, `Coherent login: `, `Coherent login: root` and
+  the post-login `# ` prompt — 13 checks, all green.***
 - 6-prep-c (optional, only if 6-prep-a shows the font is loaded from
   disk): the 22 fd-2 writes from the 5b boot (steps 8.04M-8.06M,
   destination unknown, docs/07 §15.6) are re-checked with the font
@@ -401,3 +408,4 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
 
  *v1.14 (6a WIP, documentation): vintagecomputer.ca archive surveyed — Coherent console/keyboard driver source ingested as pins (0x0205 RE-PINNED as the keyboard enable port, not a floppy strobe; hrkey ISR: PADATA&0x7f + Port-C bit-2 break flag, PAIV vector 8 — all corroborating the Tier-2 CIO model), the async SCC line driver source (7a reference), the WD disk driver source (HR addresses, cousin reference), the C900 Floppy Specification identified as the Q3 primary document (GCR primary format), the S8000 three-MMU design recorded as HR-lineage context (not C900 wiring), and the Manuals/ Coherent 0.7.3 manual set + scanned display-card schematic (Q4 candidate, image reading needed) catalogued — docs/07 §17.*
  *v1.15 (6-prep-a): the kernel font is decoded — the Coherent bitmap console is an 85x32 grid of 12x25-px cells (glyph rows in the last 20 scanlines, ink = 0-bits on a 0xFF background, 16x25 solid-block cursor); the font table is 128 ASCII-indexed 50-byte entries of 25 BE words (screen cell = word >> 4; low nibble unrendered), observed at RAM 0xA3AE6 with disk provenance at image offset 0xC2916 (printable glyphs byte-identical); template-match decode recovers `# qwertyuiop asdfghjkl` exactly from raw VRAM — docs/07 §18, all [C]. 6-prep-b (second chargen in hires text() + screen-text login assertion) is the next bite.*
+ *v1.16 (6-prep-b): the second chargen is wired into the hires renderer — c900/video/hires.py load_kernel_font() finds the kernel font table in physical RAM by structural signature scan (space entry blank, printable rows 20-24 zero, control slots hold code bytes; hint 0xA3AE6) and kernel_text() decodes the 85x32 grid by strict template match; tests/test_login_shell.py asserts the shell prompt, the /etc/getty echo, `Coherent login: `, `Coherent login: root` and the post-login prompt all from the decoded SCREEN bitmap — 677 → 683 checks across 15 suites, ALL GREEN (fresh clone 606 pass, 77 real-ROM-gated skips).*

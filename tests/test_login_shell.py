@@ -22,16 +22,21 @@ authentic binaries and authentic keyboard hardware:
    94]) and the post-login shell prompt '# ' arrives as
    single-char write(4) syscalls [C: regs[12] = '#', ' '].
 
-Console observation: the kernel console renders to video in a font
-the hires renderer cannot decode, so the suite taps user-mode SC
-traps by wrapping the CPU's _deliver_trap (called with no args at
+Console observation (6-prep-b): the kernel console renders to video
+in its own font, which the hires renderer now decodes — a second
+chargen (c900/video/hires.py load_kernel_font/kernel_text, the
+85x32/12-px geometry and word>>4 font law of docs/07 §18) reads the
+kernel's screen directly, so the assertions below check the decoded
+BITMAP as well as the syscall taps. The suite still taps user-mode
+SC traps by wrapping the CPU's _deliver_trap (called with no args at
 the step boundary; the wrapper accepts *args). write(4) chars sit
 in regs[12] for the tty drivers' single-char writes; block writes
 are NOT captured that way (ABI still unresolved, docs/07 §15.7) —
-which is why the login prompt itself is asserted via the RAM
-literal instead. The trap wrapper must not call MMU translate()/
-_xlate speculatively: it has side effects (REF/CHG bits, sticky
-segment traps) and silently diverges the boot [C: docs/07 §15.7].
+which is why the login prompt is asserted BOTH from the decoded
+screen and via the RAM literal. The trap wrapper must not call MMU
+translate()/_xlate speculatively: it has side effects (REF/CHG bits,
+sticky segment traps) and silently diverges the boot [C: docs/07
+§15.7].
 
 Slow: one full machine boot (~9M steps) plus the typed lines.
 Skipped when the boot ROM dumps or the disk image are absent
@@ -160,6 +165,17 @@ def test_login_shell():
     check('single-user root shell prompt "# "',
           text.endswith(b'# '), repr(text[-80:]))
 
+    # ---- 6-prep-b: the kernel font and the decoded screen ------
+    font_base = board.video.load_kernel_font(bytes(cpu.mem))
+    check('kernel font table located in RAM by signature scan',
+          font_base is not None, 'font table not found in RAM')
+    screen = board.video.kernel_text()
+    nonblank = [i for i, l in enumerate(screen) if l.strip()]
+    check("the decoded SCREEN shows the '# ' shell prompt (only the"
+          ' last console row non-blank)',
+          nonblank == [31] and screen[31].lstrip().startswith('#'),
+          repr([screen[i] for i in nonblank]))
+
     # ---------------- phase 2: start getty on the console -------
     n0 = len(console)
     type_scan_codes(cpu, board, GETTY_LINE)
@@ -173,6 +189,15 @@ def test_login_shell():
     check('shell found and ran /etc/getty (no "Can\'t find")',
           b"Can't find" not in bytes(console)[n0:],
           repr(bytes(console)[n0:]))
+    screen = board.video.kernel_text()
+    joined = '\n'.join(screen)
+    check("'Coherent login: ' decoded from the SCREEN bitmap "
+          '(kernel font, docs/07 §18)',
+          'Coherent login: ' in joined,
+          repr([l.rstrip() for l in screen if l.strip()]))
+    check("typed line '/etc/getty' echoed on the SCREEN",
+          '/etc/getty' in joined,
+          repr([l.rstrip() for l in screen if l.strip()]))
 
     # ---------------- phase 3: log in as root --------------------
     n0 = len(console)
@@ -184,6 +209,14 @@ def test_login_shell():
           text2.endswith(b'# '), repr(text2))
     check('login/shell chain ran (no "Can\'t find" error)',
           b"Can't find" not in text2, repr(text2))
+    screen = board.video.kernel_text()
+    joined = '\n'.join(screen)
+    check("'Coherent login: root' decoded from the SCREEN bitmap",
+          'Coherent login: root' in joined,
+          repr([l.rstrip() for l in screen if l.strip()]))
+    check("post-login shell prompt '#' on the last SCREEN row",
+          screen[31].lstrip().startswith('#'),
+          repr(screen[31].rstrip()))
 
 
 def main():

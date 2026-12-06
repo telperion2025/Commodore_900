@@ -52,6 +52,19 @@ GLYPH_BYTES = 66             # bytes per chargen record [C: ROM 0x2186]
 TPL_FIRST = 9                # first pixel word of a record [C]
 TPL_ROWS = 22                # pixel words 9..30 = the rendered window [C]
 
+# ---- kernel console (Coherent) geometry, docs/07 §18 [C] ----------
+KCOLS = 85                   # 85 * 12 = 1020 <= 1024 px
+KROWS = 32                    # 32 * 25 = 800 scanlines
+KCELL_W = 12                  # px per cell (column n at pixel 12n)
+KCELL_H = 25                  # scanlines per cell (row r at scanline 25r)
+KGLYPH_ROWS = 20              # glyph occupies the LAST 20 scanlines
+KGLYPH_TOP = 5                # cell scanline of glyph row 0 (25r + 5)
+KFONT_ENTRY = 50              # bytes per kernel font entry (25 BE words)
+KFONT_CODES = 128             # ASCII-indexed entries
+KFONT_MIN_CODE = 0x20         # control slots hold kernel code bytes
+INK = 0                      # kernel console polarity: 0-bits are ink
+                              # (background is 0xFF) [C: docs/07 §18.1]
+
 
 class HiResConsole:
     """Hi-res bitmap card: VRAM window + chargen template renderer.
@@ -68,8 +81,74 @@ class HiResConsole:
         self.vram = bytearray(VRAM_SIZE)
         self.templates = {}       # char code -> tuple of 22 pixel words
         self._rev = {}            # pixel words -> lowest char code
+        self.kernel_templates = {}   # char code -> 20 glyph rows (12-bit)
+        self._krev = {}                # glyph rows -> lowest char code
+        self.kernel_font_base = None   # physical RAM address when loaded
         if rom_image is not None:
             self.load_chargen(rom_image)
+
+    # ------------------------------------------------ kernel chargen
+
+    def load_kernel_font(self, mem, hint=0xA3AE6):
+        """Locate the Coherent kernel font table in a physical-RAM
+        snapshot and load its glyph templates [C: docs/07 §18.2].
+
+        The table is 128 ASCII-indexed 50-byte entries of 25
+        big-endian 16-bit words (glyph = the top 12 bits of each
+        word).  The load address is kernel-build dependent, so the
+        table is found by a structural signature scan, not by a
+        hardcoded address (the hint is tried first):
+
+        - entry 32 (space) is 50 zero bytes;
+        - entries 46..127 have zero words in glyph rows 20..24;
+        - the control slots 0..31 hold unrelated kernel code bytes
+          (nonzero), while entry 108 ('l') is a real nonzero glyph.
+        """
+        base = self._kernel_font_scan(mem, hint)
+        if base is None:
+            return None
+        self.kernel_templates = {}
+        self._krev = {}
+        for code in range(KFONT_MIN_CODE, KFONT_CODES):
+            e = base + code * KFONT_ENTRY
+            rows = tuple(
+                ((mem[e + 2 * r] << 8) | mem[e + 2 * r + 1]) >> 4
+                for r in range(KGLYPH_ROWS))
+            self.kernel_templates[code] = rows
+            if rows not in self._krev:
+                self._krev[rows] = code
+        self.kernel_font_base = base
+        return base
+
+    @staticmethod
+    def _kernel_font_valid(mem, base):
+        if base < 0 or base + KFONT_CODES * KFONT_ENTRY > len(mem):
+            return False
+        if mem[base + 0x20 * KFONT_ENTRY:
+               base + 0x20 * KFONT_ENTRY + KFONT_ENTRY] != b'\0' * KFONT_ENTRY:
+            return False                       # space entry must be blank
+        if not any(mem[base + 108 * KFONT_ENTRY:
+                       base + 108 * KFONT_ENTRY + KFONT_ENTRY]):
+            return False                       # 'l' must be a real glyph
+        for code in range(46, KFONT_CODES):    # printables: rows 20..24 zero
+            e = base + code * KFONT_ENTRY + 2 * KGLYPH_ROWS
+            if any(mem[e:e + 2 * (KCELL_H - KGLYPH_ROWS)]):
+                return False
+        return True
+
+    def _kernel_font_scan(self, mem, hint):
+        if hint is not None and self._kernel_font_valid(mem, hint):
+            return hint
+        zero50 = b'\0' * KFONT_ENTRY
+        pos = 0
+        while True:
+            hit = mem.find(zero50, pos)
+            if hit < 0:
+                return None
+            base = hit - 0x20 * KFONT_ENTRY   # candidate table base
+            if base >= 0 and self._kernel_font_valid(mem, base):
+                return base
+            pos = hit + 1
 
     # ---------------------------------------------------- chargen
 
@@ -153,6 +232,51 @@ class HiResConsole:
     def text_joined(self):
         """Screen as one string with newlines (gate assertions)."""
         return '\n'.join(self.text())
+
+    # -------------------------------------------- kernel renderer
+
+    def kernel_cell_rows(self, row, col):
+        """The 20 glyph rows (12-bit ints, ink = 1) of one kernel
+        console cell, read from the bitmap with the kernel's
+        inverted polarity [C: docs/07 §18.1]."""
+        out = []
+        for r in range(KGLYPH_ROWS):
+            v = 0
+            px0 = col * KCELL_W
+            sl = (row * KCELL_H + KGLYPH_TOP + r) * SCANLINE
+            for i in range(KCELL_W):
+                p = px0 + i
+                bit = (self.vram[sl + p // 8] >> (7 - p % 8)) & 1
+                v = (v << 1) | (1 - bit)      # ink = 0-bits
+            out.append(v)
+        return tuple(out)
+
+    def kernel_text(self, blank_char=' '):
+        """Decode the kernel console's 85x32 text grid by strict
+        template match against the kernel font [C: docs/07 §18].
+
+        Requires load_kernel_font() first; without it every non-blank
+        cell decodes '?'.  Background cells (all ink-off) decode to
+        blank_char; the solid-block cursor matches no glyph and
+        decodes '?' (observed [C]).
+        """
+        lines = []
+        for r in range(KROWS):
+            out = []
+            for c in range(KCOLS):
+                cell = self.kernel_cell_rows(r, c)
+                if cell == (0xFFF,) * KGLYPH_ROWS:
+                    out.append(blank_char)
+                elif cell in self._krev:
+                    out.append(chr(self._krev[cell]))
+                else:
+                    out.append('?')
+            lines.append(''.join(out))
+        return lines
+
+    def kernel_text_joined(self):
+        """Kernel screen as one string with newlines (gate checks)."""
+        return '\n'.join(self.kernel_text())
 
     # ------------------------------------------- bus device (Tier 1)
 
