@@ -249,10 +249,98 @@ Updated 2026-12-05 after the 3f-prep coverage pass.
   [TBD]. Gate met (kernel messages on console).
 - 5c. `login:` prompt, shell session. **DONE (2026-12-06) — PROJECT SUCCESS GATE MET.** The interrupt machinery (the native core's level-sensitive VI line with per-vector PC slots, the CIO Tier-2 register file with CT3 100 Hz timer and keyboard Port A interrupt, the SCC Tier-3 model with Ch-B Rx interrupt, board priority keyboard > CT3 > SCC Rx > disk, and the disk vectored interrupt on vector 0x80) lets the kernel leave its 5b idle HALT: with the real Coherent Vol 1 image on the hires config the machine boots (park at pc 0x300fc2), init prints `load: kv: device busy` and drops to its single-user `# ` prompt; typing `/etc/getty` + Enter pages getty in and it writes the `Coherent login: ` banner — asserted as a byte-literal resident in physical RAM at 0x96aab (the write(4) ABI carries single chars in regs[12]; block writes are not capturable, docs/07 §15.7) — and typing `root` + Enter logs in, the post-login `# ` shell prompt arriving through single-char write(4)s (tests/test_login_shell.py, 7 checks; keyboard injection must respect the ISR's PACS-clear window — after each consumed key, settle before injecting the next). Known limitation: `/etc/load kv` returns EBUSY (SC 64 programs MMU descriptor port-lows 0x08FC/0x0CFC, select port 0x1FC), so unattended multi-user init is blocked [TBD].
 
-**Milestone 6 — graphics**
+**Milestone 6 — graphics and the readable console (bite plan, 2026-12-06)**
 
-- 6a. 8563 VDC lo-res.
-- 6b. Hi-res 1024x800 Tier 1 software model + blitter approximation.
+Milestone 6 as originally scoped (8563 lo-res + hi-res blitter) is partly
+absorbed by 4a-4c: the lo-res console and the hi-res bitmap model already
+exist. What remains splits into one prerequisite bite, a lo-res
+investigation fork, and a hi-res investigation fork. Doctrine: model only
+what surviving software demands; every bite is self-contained (open the
+sandbox, do the thing, run the gates, push, go home).
+
+**6-prep — the kernel font and the readable video console (do first).**
+
+- 6-prep-a. Kernel font archaeology. The Coherent kernel renders to
+  video with its OWN font (5c finding: the ROM-chargen template match
+  decodes kernel console output as all '?'), so no 6 gate that reads the
+  screen is possible until this lands. Locate the font: scan RAM/VRAM
+  after boot for the glyph cells getty stamps (5c saw cells at the last
+  screen row, VRAM offset ~99200, 16-pixel cells, scanlines 775-799);
+  cross-check the recovered BitArchive kernel source for the font data;
+  extract glyph bitmaps and the cell geometry (width/pitch/format).
+  *Gate: the kernel font is extracted and documented in docs/07 with [C]
+  marks (address/format/provenance).*
+- 6-prep-b. Second chargen in the hires renderer: `text()` template-matches
+  against BOTH the ROM chargen and the kernel font; the 5c login-shell
+  test gains a screen-text assertion (`Coherent login: ` decoded from
+  the bitmap) alongside the RAM-literal one. *Gate: kernel console output
+  is readable; test asserts login text from the SCREEN.*
+- 6-prep-c (optional, only if 6-prep-a shows the font is loaded from
+  disk): the 22 fd-2 writes from the 5b boot (steps 8.04M-8.06M,
+  destination unknown, docs/07 §15.6) are re-checked with the font
+  knowledge — if they carry font/console data, document; if not, close
+  the item.
+
+**6a — lo-res graphics (fork on the Q5 chip identity).**
+
+- 6a-1. Q5 resolution by trace. Boot the committed Vol1.Low.Res image on
+  the lores config (hd AND floppy both Vol1.Low.Res per the rootdev
+  lesson) and trace EVERY register select written to CRTC port 0x0410,
+  data to 0x0412, strobes to 0x0418, through kernel boot into the
+  single-user shell. Classify: writes confined to R0-R17 in strict
+  6845/6545-1 fashion → the console card is a 6545-1 and the 8563 claim
+  is retired; any access to the extended register space (R18+,
+  8563-style R25-R36 block copy/fill/attribute commands) → a real 8563
+  model is required. *Gate: a register-usage table in docs/07 with the
+  Q5 verdict recorded [C].*
+- 6a-2 (6545-1 branch). Attribute-byte decoding and rendering in
+  c900/video/lores.py (boot attr 0x20 pinned in 4b; decode colour/reverse
+  semantics empirically from what Coherent writes). The card is
+  documented as 6545-1 + interleaved char/attr VRAM, Q5 closed.
+  *Gate: tests assert attribute effects on rendered output.*
+- 6a-3 (8563 branch). Full MOS 8563 VDC model: 37 registers, 16 KB
+  VRAM, attribute modes, block copy/fill (the 8563's own DMA-style
+  operations), validated against C128 emulator behaviour (the chip
+  reached production in the C128; well-documented). Wire at
+  0x0410/0x0412/0x0418. *Gate: Coherent lo-res boot uses the extended
+  path; block copy/fill round-trip tests green.*
+- 6a-4 (either branch). The 0x0418 strobe role (0x00 setup / 0x28
+  post-init, [TBD 4c]) is re-examined with the Coherent driver traffic in
+  hand; documented or modelled.
+
+**6b — hi-res blitter (Tier 1, demand-driven).**
+
+- 6b-1. The kv dependency check (cheap, do early). Determine whether
+  interactive hi-res software needs /etc/load kv (the keyboard/video
+  console driver whose SC 64 EBUSY failure drops us to the single-user
+  shell, docs/07 §15.7): read the disk's rc/scripts, run the target
+  software from the single-user shell. If kv is required, the EBUSY
+  root-cause hunt (SC 64 programs MMU descriptor port-lows 0x08FC/
+  0x0CFC, select port 0x1FC) is PROMOTED to a 6b blocker bite and comes
+  first. *Gate: verdict recorded; if blocker, EBUSY root-caused and kv
+  load succeeds.*
+- 6b-2. Port census under real software. With the console readable
+  (6-prep) and the shell live, run the recovered hi-res software — the
+  "csoup"/"chicken" starfield demos if present on the disks (validation
+  strategy item 5), else whatever hi-res graphics binaries the images
+  carry — and log ALL I/O port traffic beyond the known devices
+  (CIO/SCC/CRTC/PDMAC/MMU SIO). Classify 0x0404 (two 0xFF writes in the
+  ROM, role [TBD]) and any unknown ports; a blitter-shaped pattern
+  (source/dest/extent + trigger) defines the Tier-1 interface.
+  *Gate: port-census table in docs/07; blitter demand decided [C].*
+- 6b-3. Blitter Tier 1 model, ONLY if 6b-2 finds demand: a software
+  bitblt on the 1024x800 bitmap behind the register shape observed,
+  plus scroll/erase acceleration if the software uses it. *Gate: the
+  starfield demo runs and renders correctly on the emulated screen.*
+- 6b-4 (if 6b-2 finds NO demand): document the blitter as not exercised
+  by surviving software, close Q4 as such, and re-scope the milestone-6
+  gate to the demo/graphics paths that DO exist on the disks. *Gate:
+  Q4 closed with the evidence.*
+
+**Ordering.** 6-prep first (it feeds every later gate and upgrades the
+login-shell test), then 6a-1 and 6b-1 (both cheap traces/reads, can run in
+either order or the same session), then the branch bites (6a-2 or 6a-3,
+6b-3 or 6b-4) per the verdicts.
 
 **Milestone 7 — full server config**
 
