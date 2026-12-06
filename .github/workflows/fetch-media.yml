@@ -10,22 +10,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: chunk
+      - name: pack
         run: |
-          mkdir out
-          base64 -w0 assets/Coherent.0.7.3.Vol2.bin > v2.b64
-          base64 -w0 assets/Coherent.0.7.3.Vol1.Low.Res.bin > v1l.b64
-          split -b 500000 -d -a 3 v2.b64 tmp/vol2-chunk- || { mkdir tmp; split -b 500000 -d -a 3 v2.b64 tmp/vol2-chunk-; }
-          rm -f v2.b64
-          split -b 500000 -d -a 3 v1l.b64 tmp/vol1low-chunk- 2>/dev/null || { mkdir -p tmp; split -b 500000 -d -a 3 v1l.b64 tmp/vol1low-chunk-; }
-          rm -f v1l.b64
-          cd tmp && for f in *; do mv "$f" "$f.bin"; done && mv * ../out/ 2>/dev/null || cp * ../out/
-          ls -la ../out
+          mkdir -p out
+          gzip -9 -k assets/Coherent.0.7.3.Vol2.bin -c > out/vol2.bin.gz
+          gzip -9 -k assets/Coherent.0.7.3.Vol1.Low.Res.bin -c > out/vol1low.bin.gz
+          ls -la out
       - name: push media-chunks
         run: |
           cd out
           git init -q
           git config user.name "chunk-bot" && git config user.email "bot@users.noreply.github.com"
           git checkout -q -b media-chunks
-          git add -A && git commit -qm "vol2 + vol1low chunks (bin)"
+          git add -A && git commit -qm "vol2 + vol1low gz"
           git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" media-chunks
