@@ -930,6 +930,20 @@ not import its wiring pins.
   `Z8000_Schematics.pdf` (22 MB) — scanned; text extraction yields
   nothing. The display-card schematic is the Q4 candidate (video
   chipset / 0x0404 register); needs image reading in a future session.
+  **First read 2026-12-06 (partial, scan degraded):** the display-data
+  path is visible — a shift-register section ("Shift R" partly legible)
+  feeding a bundle of parallel signal lines, with nearby nets
+  resembling VIDEO, VOVR and VDIN/VDOUT, i.e. serialization/buffering
+  logic before the display interface. Adjacent timing circuitry
+  includes an oscillator labelled approximately "ECL Osc" with
+  surrounding digital logic, consistent with the Hughes spec's
+  "custom logic" video timing (53 kHz H / 72 MHz monitor bandwidth).
+  A connector resembling J2 sits near the lower video wiring with
+  partly legible references (10102, 8330.J2). **Not verifiable from
+  this scan:** any label for port 0x0404, a named video-memory block,
+  or the address-decode section — the port's local connections, and
+  whether it is memory-mapped or an I/O port, remain [TBD]; a clearer
+  scan of the address-decode/memory pages is needed for Q4.
 - **Manuals/**: the complete Coherent 0.7.3 manual set as PDFs
   (Release Notes, Introduction, Administrator's Guide, as, awk, bc,
   MicroEMACS, ed, learn, lex, m4, nroff, sh, yacc, Command Manual,
