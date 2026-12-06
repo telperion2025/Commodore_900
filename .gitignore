@@ -4,3 +4,7 @@ __pycache__/
 # ROM and disk images: may be committed for development only per the
 # README ROM/disk-image policy — no abandonware status is claimed; see
 # docs/08-source-licensing.md for the full source/licence ledger
+# The boot EPROM dumps are NOT committed (policy, docs/07 §1): they are
+# fetched locally into assets/roms/ and must stay untracked, so no
+# branch switch or sync ever carries, overwrites or deletes them
+assets/roms/
