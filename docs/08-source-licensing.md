@@ -53,6 +53,31 @@ material is used (docs/01, 06, 07 and code headers).
 - Brochures, hardware-spec scans and historical notes consulted during
   the research dossier (docs/01); cited per fact, no bulk copying.
 
+### vintagecomputer.ca — the C900 document archive (credit, added 2026-12-06)
+
+- **https://vintagecomputer.ca/files/Commodore/C900/** hosts the deepest
+  single collection of C900 primary documents, preserved by the site's
+  owner. The milestone-6 work in this repo stands on it:
+  - The **Frank Hughes "C900 System Hardware Specification" Rev 1.5**
+    (3/22/85) — the arbiter behind docs/02 v1.13 and docs/07 §16
+    (Q2/Q5 resolution, the full normal I/O map, the DMA command-block
+    law, sound/TOD/single-step, the Z8010 A8/A9 wiring pin).
+  - The **C900 Floppy Specification** (Pruden & Hughes, 15 Mar 1985) —
+    the Q3 primary document (docs/07 §17.4).
+  - **Coherent driver source scans** — the console/keyboard driver
+    ("Z8000-HR Console.pdf", which re-pinned 0x0205 as the keyboard
+    enable port), the async SCC line driver, and the WD disk driver
+    (docs/07 §17.1-17.3).
+  - The Z8000HR/S8000 MMU documents, bootstrap documents, the complete
+    **Coherent 0.7.3 manual set** (Manuals/), and two scanned
+    schematics (docs/07 §17.5-17.6).
+- **Licence status:** Commodore-internal documents preserved by a
+  private archive; no explicit licence stated. **Cited, not copied** —
+  extracted text is kept outside the repo; only distilled pins and
+  [S]-marked facts appear in our docs, under the same research-use,
+  no-redistribution doctrine as the ROM dumps. With thanks to the
+  vintagecomputer.ca maintainer for preserving this material.
+
 ## 2. Datasheets and code references
 
 | Source | Licence | Use |
@@ -62,7 +87,7 @@ material is used (docs/01, 06, 07 and code headers).
 | **MAME C900 driver** (`src/mame/commodore/c900.cpp`) | BSD-3-Clause | Config reference only; it does not model the Z8010 |
 | **PyReveng3** (PHK) | BSD-2-Clause | See §1 |
 | **Coherent 0.7.3** (Mark Williams Company) | BSD-3-Clause since the 2015 open-source release | Disk images in `assets/` for boot testing; provenance of the C900-specific port tracked as an open item (README) |
-| Frank Hughes **C900 Hardware Spec** (1985) scan | Commodore internal document, scan on archive.org | Consulted in docs/01; cited facts only |
+| Frank Hughes **C900 Hardware Spec** (1985) scan | Commodore internal document, scan on vintagecomputer.ca / archive.org | Consulted in docs/01; the Rev 1.5 full text now arbitrated for docs/02 v1.13 + docs/07 §16 — see the vintagecomputer.ca credit above |
 
 ## 3. ROM/disk binaries in this repository
 
@@ -86,3 +111,5 @@ core are BSD-3-Clause-credited and isolated in `c900/cpu/`.
 
 *Compiled 2026-12-05, milestone 3a. This file is updated whenever a new
 external source becomes an arbiter.*
+*Updated 2026-12-06: vintagecomputer.ca archive credit added (Hughes spec
+Rev 1.5 ingestion, docs/07 §16-17).*
