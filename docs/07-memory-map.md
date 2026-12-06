@@ -185,7 +185,7 @@ All from the boot ROM disassembly, [C] = observed in ROM code:
 | 0x001F | R/W | CIO1 register 0xF: auxiliary status, bit 2 clear = accept key | 0x3f44/0x3f48/0x3f58 [C] |
 | 0x001D | W | diagnostic hex display / front panel | ram_error writes failing addr nibbles [C] |
 | 0x0051, 0x0057 | W | boot-time init strobes | 0x0c26–0x0c2e [C], role [TBD] |
-| 0x0205 | W | floppy controller command strobe | 0x3f0c [C] |
+| 0x0205 | W | keyboard enable port (KBDEN bit 0x02) — RE-PINNED 2026-12-06 [S — Coherent console driver source, vintagecomputer.ca "Z8000-HR Console.pdf": `PKBD 0x0205 / KBDEN 0x02`]; the ROM's observed write at 0x3f0c [C] enables the keyboard, it is NOT a floppy strobe |
 | 0x0410 | R/W | console CRTC register select (read = status) | lores_setup/cursor: reg# to 0x0410 [C]; 4b: wired to the Crtc6545 model |
 | 0x0412 | R/W | console CRTC register data (R12-R17 read back) | data to 0x0412 [C]; ROM writes HD6845_PARAMS R0-R15 verbatim |
 | 0x0418 | W | console card strobe (0=setup, 0x28=post-init) | 0x422e/0x4272 [C], role beyond latching [TBD 4c] |
@@ -813,9 +813,9 @@ Three display options, on a SEPARATE PCB from the CPU board:
 | 0x1000-0xFFFF | UNUSED |
 
 (The Z8010 SIO ports are NOT in this table — special I/O space, as we
-pinned in 3b. Note our observed 0x0205 "floppy controller command
-strobe" sits inside the spec's single-step/REN block — a
-spec-vs-prototype divergence to keep in mind.)
+pinned in 3b. Note our observed 0x0205 write is the KEYBOARD ENABLE
+port per the console driver source — re-pinned, §17.1 — not a floppy
+strobe; a spec-vs-prototype divergence to keep in mind.)
 
 ### 16.5 Other devices (not yet modelled; candidates for later bites)
 
@@ -846,3 +846,98 @@ a **Z8036 CIO register file** (boot-ROM register usage; Pleban's emulator
 [src/bus.c/scc.asm] agrees; our Tier-2 CIO model passes the ROM's own
 register test). Either a spec typo or a planned-but-not-built FIFO
 interface. The ROM behaviour wins: CIO, as modelled.
+
+## 17. vintagecomputer.ca C900 archive — document inventory and pins (2026-12-06)
+
+The directory https://vintagecomputer.ca/files/Commodore/C900/ holds the
+richest single C900 document collection found so far. Extracted-text
+surveys of the key items (read-only; texts are NOT committed —
+Commodore-internal documents, same development-use doctrine as the
+ROM dumps; pins only are recorded here).
+
+### 17.1 "Z8000-HR Console.pdf" — Coherent console/keyboard driver SOURCE
+
+Actual C source of the Coherent HR console driver (the kv-driver
+family). Pins, all corroborating our Tier-2 CIO model:
+- **ZCIO1 base 0x0000**; CIO register map: MICR 0x01, MCCR 0x03, PACAS
+  0x11, PAMS 0x41, PAHS 0x43, PADPP 0x45, PADD 0x47, PASIOC 0x49,
+  PAPP 0x4b, PAPT 0x4d, PAPM 0x4f, PAIV 0x51 (OCR-garbled; stride
+  implies 0x51), PADATA 0x1b, PCDD 0x0d, PCSIOC 0x0f, PCDPP 0x0b,
+  PCDATA 0x1f (odd-port stride 2 — matches our decode).
+- **PKBD 0x0205, KBDEN 0x02 — the keyboard enable port** (0x0205
+  RE-PINNED above; the ROM's 0x3f0c write enables the keyboard).
+- hrload() init sequence: PAMS 0x1a, PAHS 0x00, PADPP 0x00, PADD 0xff,
+  PASIOC 0x00, PAPP 0x50, PAPT 0x00, PAPM 0x50, PAIV = HRVECTOR,
+  PACAS 0xc0, then MICR |= MIE (0x80), MCCR |= PAE (0x04),
+  outb(PKBD, KBDEN), PC3 toggle via PCDATA.
+- hrkey() ISR: PACAS = CLEAR_IUS (0x20) to clear the interrupt,
+  **key = inb(PADATA) & 0x7f; if (inb(PCDATA) & PC2) key += 0x80** —
+  the BREAK flag comes in on CIO Port C bit 2; PC3 is toggled
+  (keyboard scan-clear strobe candidate).
+- **HRVECTOR 8** — the Port A interrupt vector 8, matching our live
+  keyboard VI vector pin (docs/07 §15.6).
+- Relevance: direct reference source for the 6b-1 kv/EBUSY
+  investigation and for keyboard-ISR fidelity Tier-2 review.
+
+### 17.2 "Async Line Driver.pdf" — Coherent SCC serial driver SOURCE
+
+C source: async line driver for the Z8030 SCC "using interrupts and
+modem control", multi-line (NSCC / altty[] per-line base addresses),
+Z8030 register offsets relative to the per-line base, BRG baud
+formula `BAUD(x,y) = (x)/((y)*32)-2`, DEFBAUD 16 — the milestone-7a
+serial-mux reference driver.
+
+### 17.3 "Z8000HR WD controller driver.pdf" — Coherent hard disk driver SOURCE
+
+C source of the WD hard disk driver for the Z8000HR development
+system: SASI-like command block at HR physical 0x02000000 (+1K data
+buffer), WD100x registers at 0x0500+ (WDIO word-mode data register,
+task file, SDP/CCBA commands). NOTE: these are the HR dev-system
+addresses; the C900 hides the WD2010 behind the PDMAC doorbell with
+the block at 0x080000 (empirical pins stand). Use as the hd.c cousin
+reference for the /etc/load kv class of driver and any 7b fidelity
+work.
+
+### 17.4 "C900 Floppy Specification.pdf" (Pruden & Hughes, 15 Mar 1985)
+
+The Q3 primary document: one or two 1.2 MB high-density drives, all
+digital/analog circuitry on-card (CBM LSI custom ICs), GCR the primary
+on-disk format (GCR 512 format, ID/data fields, GAP2, code conversion
+table) with MFM encode/decode also specified, command protocol via
+the DMA device. Scanned; OCR partial (~16 KB). Full mining = a 6x/7x
+bite when the floppy controller is modelled (Q3 resolution path).
+
+### 17.5 MMU documents — Z8000HR/S8000 lineage, NOT the C900 wiring
+
+"Zilog S8000 MMU Configuration" (Inder M. Singh) and "Custom MMU
+Proposal" describe the Zilog S8000 development-system MMU plan: THREE
+MMUs (M1-M3) with System/Normal Break Registers separating code, data
+and stack, 128 segments, SS/SU configuration I/O bits. This is the
+Z8000HR lineage, NOT the C900 (one Z8010, empirically pinned in 3b/3e
+and confirmed by the Hughes spec). Useful context for docs/06, but do
+not import its wiring pins.
+
+### 17.6 Other items
+
+- "ROM Bootstrap.pdf", "Boot ROM.pdf", "Run-Time Startup.pdf" —
+  bootstrap/startup documentation (surveys pending; likely confirm
+  our ROM RE pins).
+- "MWC Coherent Report.pdf" — Mark Williams Company's report comparing
+  Coherent with System V (European portability context); historical.
+- "Commodore Z8000 System Family.pdf" — family overview brochure.
+- "Async Line Driver.pdf" covered in 17.2.
+- **Schematics:** `Z8000_HR_Display_Card_Schematic.pdf` (5.5 MB) and
+  `Z8000_Schematics.pdf` (22 MB) — scanned; text extraction yields
+  nothing. The display-card schematic is the Q4 candidate (video
+  chipset / 0x0404 register); needs image reading in a future session.
+- **Manuals/**: the complete Coherent 0.7.3 manual set as PDFs
+  (Release Notes, Introduction, Administrator's Guide, as, awk, bc,
+  MicroEMACS, ed, learn, lex, m4, nroff, sh, yacc, Command Manual,
+  System Manual) — the Administrator's Guide and System Manual are the
+  software-side references for console/tty/driver behaviour
+  (milestones 6b/7).
+- **MyC900/**: the site owner's machine (CONTENTS.TXT inventory;
+  GessweinMFM flux captures; C900_final_tar_files.zip 3 MB) — possible
+  future image sources.
+- **pics/**: prototype photographs (board photos, keyboard zips) —
+  board-level RE reference for a future session with image reading.
