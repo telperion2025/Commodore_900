@@ -1293,3 +1293,87 @@ at the idle HALT with the single-user shell, and the census init
 body lands VERBATIM in our aux register files (WR3/4/5/10/11/12/
 13/14/15 per channel, WR2 = 0x20/0x30, WR9 = 0xC1) — plus the
 synthetic register-law, wiring, MMU-shadow and Rx-injection checks.
+
+### 21.3 Bite 7a-3: the terminal login gate [C]
+
+**The gate is MET: a login from a second emulated terminal.** Boot
+the lores config with the Low.Res image; the machine reaches
+MULTI-USER (the only disk that does — see below), init reads
+/etc/ttys and spawns gettys on tty50 (the main SCC serial line) and
+tty80 (the lo-res video line); injecting `root` + Enter over the
+serial line through the kernel's line driver completes the getty ->
+login -> shell chain on that terminal. The serial transcript ends:
+
+    \rCoherent (914K, 10754) Version 0.7.3\r\n(c) 1982 - 1985 Mark
+    Williams Company, Chicago\r\n\n\r\x07Coherent login: root\n#
+
+and the video screen shows the tty80 getty's own `Coherent login: `
+on row 1 (cursor at cell 0x60, the 6a-1 pin). Every injected char
+is consumed through the SCC Rx interrupt (WR1 Rx-int armed by the
+kernel's line open, WR9 MIE set), never by polling.
+
+**Why the Low.Res image (and only it) reaches multi-user.** /etc/rc
+and init's flow are identical on both Vol 1 disks; the difference is
+/drv/kv: the Hi.Res image's /drv has a DEAD `kv` entry (inode 0 —
+the driver file is missing) while the Low.Res image has the real
+l.out driver (inode 118, 9108 bytes, mode 0100755). init (strings:
+`HOME=/etc`, `/etc/load`, `/etc/ttys`, `/dev/`+name, `/etc/getty`,
+`/usr/adm/wtmp`, `/etc/utmp`) runs the load, and on Hi.Res the
+chain dies (`load: kv: device busy` from init's context — /etc/load
+printed `Cannot open kv` when re-run from the shell, its driver
+lookup failing differently) and init drops to single-user FOREVER:
+typing `exit` at the single-user shell just respawns another one
+(pinned this bite; the Hi.Res disk can never go multi-user).
+/etc/getty itself takes NO tty argument (its only strings are
+`Coherent login: ` and `/bin/login`) — it works on whatever
+stdin/stdout it inherits; `/etc/getty tty50` from the shell just
+prints the prompt on the console. Line selection is init's job via
+/etc/ttys.
+
+**Device facts (offline fs pins, both disks).** /etc/ttys:
+`0Pconsole`, `1Ptty50`, `1Ptty80`, `0Ptty51`..`0Ptty55` (enabled:
+tty50 + tty80; the file even contains a `tyy54` typo). /dev:
+console, tty (major 1 minor 0), tty50-tty55 (major 5, minors 0-5),
+tty80 (major 8 minor 0), modem (rdev 0x0501 = an alias of tty51),
+fd1, hd0-hd3 + rhd* raw variants, lp, mem/kmem/null/ram/swap. Six
+serial lines (tty50-55) match the hardware's SCC channels: main
+chB/chA + Aux1 chB/chA + Aux2 chB/chA; tty80 is the video line.
+The single-user shell's `tty` prints `/dev/tty80` (Hi.Res).
+
+**Keyboard shift, pinned live.** The kernel kb driver DOES apply
+shift (scan 0x2A): `echo A>B` echoes correctly. But the shift state
+is STICKY: neither a repeat 0x2A nor the XT break 0xAA clears it
+(typed `exit` came out `EXIT`), so mid-line shifted punctuation is
+untypable in practice — one reason the manual-redirect route to a
+getty on an Aux line (`</dev/tty52`) was abandoned in favour of the
+multi-user boot.
+
+**Where the aux Rx interrupt enables get set: nowhere, in surviving
+software.** Across the multi-user lores boot AND the login session,
+the Aux chips keep the 7a-2 one-shot init state (WR9 = 0xC1, MIE
+clear, zero reads, zero output): no getty is spawned on an Aux line
+(only tty50/tty80 are enabled in ttys), so the Aux VI wiring
+(vectors 0x20/0x30 + status rules) remains unexercised by real
+software. The chip that carries the second terminal is the MAIN
+SCC: the getty line open arms chB WR1 = 0x13 (Rx int on all chars),
+WR9 = 0x09 (MIE + chB reset), WR5 = 0xEA, WR3 = 0xC1.
+
+**Where server-config console output physically goes (Q closed).**
+The kernel writes its boot banner to the main SCC channel B as
+well: each char polled via RR0 at 0x0101 then WR8 at 0x0111 (the
+same Tx-poll pattern the 7a-1 census saw; on hires the banner goes
+to BOTH the video and the serial line, on server it is the serial
+line). This is also the tty50 getty's output path in multi-user.
+
+**Board fix (the 7a-3 code change).** board.py's VI chain kept a
+single `scc` — with the Aux chips attached, `_interruptables` held
+the LAST SccConsole (an Aux chip), so the console Rx VI was silently
+dropped and the getty never consumed injected chars. The chain now
+polls EVERY SCC in attach order (main console first, then the Aux
+chips), each with its own modified vector (WR2 base + the Ch-B Rx
+status bits). tests/test_aux_scc.py: a synthetic multi-chip VI test
+(main wins with both pending; the Aux chip delivers 0x34 when main
+is idle; no VI with MIE clear) plus the gated multi-user login
+test — the serial prompt, the armed register body, the untouched
+Aux chips, the consumed chars and the final `Coherent login: root`
++ `#` transcript.

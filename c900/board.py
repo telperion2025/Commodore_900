@@ -156,20 +156,27 @@ class Board:
 
     def _interruptables(self):
         """Resolve the interrupt-capable devices lazily (attach order
-        varies by machine config) [5c]."""
+        varies by machine config) [5c]. 7a-3: EVERY SccConsole is
+        polled, in attach order — the main console SCC first, then the
+        Aux chips. The 7a-2 code kept only ONE SCC (the last found,
+        an aux chip once the aux blocks were attached), which silently
+        dropped the console Rx VI: multi-user getty on tty50 enables
+        WR9 MIE + WR1 Rx-int on the MAIN SCC and waits for its
+        interrupt, so the login gate needs the chain to ask each chip
+        [C — 7a-3 lores boot census]."""
         if self._int_cache is None:
             from .cio import Z8036CIO
             from .serial import SccConsole
             from .storage.hdc import HardDiskController
-            cios, scc, hdc = [], None, None
+            cios, sccs, hdc = [], [], None
             for (lo, hi), dev in self.bus.devices.items():
                 if isinstance(dev, Z8036CIO):
                     cios.append(dev)
                 elif isinstance(dev, SccConsole):
-                    scc = dev
+                    sccs.append(dev)
                 elif isinstance(dev, HardDiskController):
                     hdc = dev
-            self._int_cache = (cios, scc, hdc)
+            self._int_cache = (cios, sccs, hdc)
         return self._int_cache
 
     def step(self):
@@ -184,7 +191,9 @@ class Board:
         Pleban bus.c machine_run — with the keyboard Port A interrupt
         promoted above the CT3 timer per the kernel's kb.c KBIRQ]:
             CIO1 Port A (keyboard) > CIO1 CT3 (system tick)
-            > SCC channel-B Rx > PDMAC disk completion (one-shot,
+            > SCC channel-B Rx (per chip: main console SCC first,
+            then the Aux chips [C — 7a-3]) > PDMAC disk completion
+            (one-shot,
             vector 0x80). The disk VI flag is cleared once serviced."""
         if not self.cpu.trap_req:
             for mmu, port_low, name in self.mmus:
@@ -199,7 +208,7 @@ class Board:
                     mmu.segment_trap = False
                     self.segtrap_log.append((name, ack))
                     break
-        cios, scc, hdc = self._interruptables()
+        cios, sccs, hdc = self._interruptables()
         for cio in cios:
             cio.tick()                          # CT3 counters advance [5c]
         self._last_vi_disk = False
@@ -213,8 +222,11 @@ class Board:
                 vec = cio.ct3_interrupt()      # 100 Hz system tick [S]
                 if vec is not None:
                     break
-        if vec is None and scc is not None and scc.rxb_int():
-            vec = scc.scc_vector()             # console Rx [S: bus.c]
+        if vec is None:
+            for scc in sccs:                   # every SCC, attach order
+                if scc.rxb_int():              # console Rx first [S: bus.c]
+                    vec = scc.scc_vector()
+                    break
         if vec is None and hdc is not None and hdc.vi_pending:
             vec = 0x80                         # disk completion [S: bus.c]
             self._last_vi_disk = True

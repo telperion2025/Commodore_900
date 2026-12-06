@@ -31,6 +31,9 @@ IMAGE = os.path.join(HERE, '..', 'assets',
                      'Coherent.0.7.3.Vol1.Hi.Res.bin')
 HAVE_ASSETS = (os.path.exists(ROM_LO) and os.path.exists(ROM_HI)
                and os.path.exists(IMAGE))
+LOW_IMAGE = os.path.join(HERE, '..', 'assets',
+                         'Coherent.0.7.3.Vol1.Low.Res.bin')
+HAVE_LOW = HAVE_ASSETS and os.path.exists(LOW_IMAGE)
 
 PASS = FAIL = SKIPPED = 0
 
@@ -194,10 +197,144 @@ def test_aux_boot_gate():
               for ch in (CH_B, CH_A)))
 
 
+def test_vi_chain():
+    """7a-3: the board VI chain polls EVERY SCC in attach order —
+    the main console SCC first, then the Aux chips. The 7a-2 code
+    kept only one (the last found), which silently dropped the
+    console Rx interrupt once the Aux blocks were attached [C —
+    7a-3 lores boot census, docs/07 §21]."""
+    cpu, bus, board = make_machine(config='hires')
+    main_scc = board.scc_console
+    aux1 = board.aux_sccs[0]
+    seen = []
+    orig_rvi = type(cpu).request_vi
+
+    def rvi(self, vec, *args, **kwargs):
+        seen.append(vec)
+        return orig_rvi(self, vec, *args, **kwargs)
+    type(cpu).request_vi = rvi
+    try:
+        # both chips claim an Rx interrupt: main must win
+        for chip, vec in ((main_scc, 0x08), (aux1, 0x30)):
+            chip.ch[CH_B].wr[1] = 0x08      # Rx int enable
+            chip.ch[CH_B].wr[2] = vec      # WR2 vector
+            chip.ch[CH_B].wr[9] = 0x08     # WR9 MIE
+            chip.ch[CH_B].rx_avail = True
+            chip.ch[CH_B].rx_data = 0x41
+        board.step()
+        check('main console SCC wins the VI (attach order)',
+              seen and seen[-1] == 0x04, repr(seen))
+        # main pending cleared -> the Aux chip delivers its vector
+        main_scc.ch[CH_B].rx_avail = False
+        board.step()
+        check('aux chip delivers its VI vector when main is idle',
+              seen and seen[-1] == 0x34, repr(seen))
+        # MIE clear -> no SCC VI at all
+        aux1.ch[CH_B].wr[9] = 0x00
+        n = len(seen)
+        board.step()
+        check('no SCC VI with WR9 MIE clear', len(seen) == n,
+              repr(seen))
+    finally:
+        type(cpu).request_vi = orig_rvi
+
+
+def test_terminal_login_gate():
+    """THE 7a-3 GATE: boot the lores config with the Low.Res image
+    (the only disk that reaches MULTI-USER: its /drv/kv driver file
+    is real, so init's load succeeds and gettys spawn per /etc/ttys
+    on tty50 (serial) and tty80 (video) [C — docs/07 §21]). The gate
+    — 'a login from a second emulated terminal' — injects root over
+    the SCC serial line through the kernel's line driver and asserts
+    the getty -> login -> shell chain completes on that terminal."""
+    if not HAVE_LOW:
+        skip('terminal login gate (lores multi-user boot)')
+        return
+    cpu, bus, board = make_machine(
+        config='lores', boot_roms=(ROM_LO, ROM_HI),
+        hd_image=LOW_IMAGE, floppy_image=LOW_IMAGE)
+    console = bytearray()
+    orig_dt = type(cpu)._deliver_trap
+
+    def dt(self, *args, **kwargs):
+        try:
+            if (self.trap_req == 3 and not self.sys_mode()
+                    and ((self.trap_op_word or 0) & 0xFF) == 4):
+                console.append(self.regs[12] & 0xFF)
+        except Exception:                          # noqa: BLE001
+            pass
+        return orig_dt(self, *args, **kwargs)
+    type(cpu)._deliver_trap = dt
+
+    main_scc = board.scc_console
+    prompt = False
+    last, same = None, 0
+    for _ in range(13_000_000):
+        board.step()
+        if cpu.pc == last:
+            same += 1
+        else:
+            last, same = cpu.pc, 0
+        if same > 300_000 and cpu.step_count > 4_000_000:
+            break
+        if not prompt and cpu.step_count > 6_000_000:
+            prompt = b'Coherent login' in bytes(main_scc.output)
+    check('multi-user boot: getty prompt on the serial line',
+          prompt, repr(bytes(main_scc.output)[-60:]))
+    check('kernel banner precedes the prompt on the serial line',
+          bytes(main_scc.output).startswith(
+              b'\rCoherent (914K, 10754) Version 0.7.3'),
+          repr(bytes(main_scc.output)[:60]))
+    w = main_scc.ch[CH_B].wr
+    check('getty line Rx interrupts armed (WR1=0x13)', w[1] == 0x13,
+          'wr1=%02x' % w[1])
+    check('getty line WR9 MIE set', w[9] == 0x09, 'wr9=%02x' % w[9])
+    check('getty line WR5=0xea / WR3=0xc1',
+          w[5] == 0xEA and w[3] == 0xC1,
+          'wr5=%02x wr3=%02x' % (w[5], w[3]))
+    screen = board.video.console_text_joined()
+    check("the video terminal (tty80) shows its own getty prompt",
+          'Coherent login: ' in screen, repr(screen[:120]))
+    for chip in board.aux_sccs:
+        if chip.base in (0x0300, 0x0380):
+            check('aux chip untouched by the multi-user boot '
+                  '(WR9=0xc1, no output)',
+                  chip.ch[CH_B].wr[9] == 0xC1 and
+                  not chip.output, 'wr9=%02x out=%r'
+                  % (chip.ch[CH_B].wr[9], bytes(chip.output)))
+            break
+
+    # ---- the gate: log in on the second terminal ----
+    consumed = True
+    for ch in 'root\n':
+        main_scc.send(ch)
+        for _ in range(2_000_000):
+            board.step()
+            if not main_scc.ch[CH_B].rx_avail:
+                break
+        else:
+            consumed = False
+    check('injected serial chars consumed via the Rx interrupt',
+          consumed)
+    logged = False
+    for _ in range(10_000_000):
+        board.step()
+        if bytes(main_scc.output).rstrip().endswith(b'#'):
+            logged = True
+            break
+    tx = bytes(main_scc.output)
+    check("'Coherent login: root' echoed on the serial line",
+          b'Coherent login: root' in tx, repr(tx[-60:]))
+    check('login -> shell chain: shell prompt on the serial line',
+          logged and tx.rstrip().endswith(b'#'), repr(tx[-40:]))
+
+
 def main():
     test_register_law()
     test_machine_wiring()
+    test_vi_chain()
     test_aux_boot_gate()
+    test_terminal_login_gate()
     print('\ntest_aux_scc: %d pass, %d fail, %d skipped'
           % (PASS, FAIL, SKIPPED))
     return 1 if FAIL else 0
