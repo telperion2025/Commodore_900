@@ -326,11 +326,20 @@ Coherent disks ever drive the color option?
   Zero 8563-block traffic → the color option is not exercised by
   surviving software, 6a-3 is retired, Q5 fully closed. *Gate: a
   register-usage table in docs/07 with the verdict recorded [C].*
+  **DONE 2026-12-06 (v1.19): zero genuine 8563 events (the in-range
+  cycles are all MMU SIO at port-low 0xF8/0xFC — filter recorded);
+  CRTC table in docs/07 §19.3; 6a-3 retired, Q5 fully closed.**
 - 6a-2 (always). Attribute-byte decoding and rendering in
   c900/video/lores.py. Semantics are IBM-MDA-style per the spec
   (reverse, flash, underline, half-brightness; boot attr 0x20 pinned
   in 4b) — decode the exact bit meanings empirically from what Coherent
   writes. *Gate: tests assert attribute effects on rendered output.*
+  **DONE 2026-12-06 (v1.19): Coherent writes only attr 0x07 (and its
+  cell words byte-swapped vs the ROM console — docs/07 §19.4), so the
+  exact bit meanings stay [S]/[TBD]; lores.py gains byte-order
+  auto-detection + attr_flags() rendering, tests assert attribute
+  effects (15 synthetic checks) plus a real-ROM-gated Coherent
+  Low.Res screen decode.**
 - 6a-3 (only if 6a-1 finds 8563 traffic). Full MOS 8563 VDC model:
   37 registers, bus-isolated 16 KB VRAM behind the chip ports,
   attribute modes, block copy/fill (the 8563's own DMA-style
@@ -394,7 +403,7 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
 | Q2 | Actual prototype clock rate (6 vs 10 MHz) | **RESOLVED 2026-12-06 [S — Hughes spec Rev 1.5: 6 MHz CPU, 24 MHz APU option]**; code default switched to 6 MHz (v1.18), 10 MHz kept as a flag |
 | Q3 | Floppy controller register interface | PyReveng3 CBM900 example |
 | Q4 | Hi-res blitter chipset and register interface | board-level RE; Tier 1 approximation may be permanent |
-| Q5 | 8563 vs 6545-1 across configs (lo-res vs server boot disks) | **Resolved at the document level 2026-12-06 [S — Hughes spec §2.1.4/§3.12]: the 8563 is the option-C low-cost COLOR card at I/O 0x0180-0x01FF with bus-isolated VRAM; the 0x0410/12/18 console card is the option-B monochrome character display (6545-1, VRAM at physical 0x37).** Remaining empirical step (6a-1): do the Coherent disks ever target the color option? |
+| Q5 | 8563 vs 6545-1 across configs (lo-res vs server boot disks) | **RESOLVED 2026-12-06 [S — Hughes spec §2.1.4/§3.12 + C — 6a-1 census]: the 8563 is the option-C low-cost COLOR card at I/O 0x0180-0x01FF with bus-isolated VRAM; the 0x0410/12/18 console card is the option-B monochrome character display (6545-1, VRAM at physical 0x37). The surviving Coherent software NEVER touches the color option (full-boot census: zero genuine 8563-block events, docs/07 §19.2) — Q5 fully closed, 6a-3 retired.** |
 | Q6 | APU presence in shipped prototypes; Coherent usage | software archaeology |
 | Q7 | Server serial mux hardware (UART type, port count) | **Largely resolved 2026-12-06 [S — Hughes §2.1.1/§3.12]: two Z8030 SCC ports in the HiRes system, four in the character-mode system (Aux1-Aux4 Z8030s at 0x0300-0x037F, 0x0380-0x03FF, 0x0600-0x067F, 0x0680-0x06FF); LAN controller at 0x0700-0x07FF** |
 
@@ -416,3 +425,4 @@ either order or the same session), then the branch bites (6a-2 or 6a-3,
  *v1.16 (6-prep-b): the second chargen is wired into the hires renderer — c900/video/hires.py load_kernel_font() finds the kernel font table in physical RAM by structural signature scan (space entry blank, printable rows 20-24 zero, control slots hold code bytes; hint 0xA3AE6) and kernel_text() decodes the 85x32 grid by strict template match; tests/test_login_shell.py asserts the shell prompt, the /etc/getty echo, `Coherent login: `, `Coherent login: root` and the post-login prompt all from the decoded SCREEN bitmap — 677 → 683 checks across 15 suites, ALL GREEN (fresh clone 606 pass, 77 real-ROM-gated skips).*
  *v1.17 (6-prep-c): the 22 fd-2 writes of the 5b boot are resolved — fd 2 is the console tty and the writes (steps 8.04M-8.06M) carry exactly `load: kv: device busy\n` one char per single-char write(4); the two later fd-2 writes are the `# ` prompt. No font data crosses the write path (font provenance is disk reads, docs/07 §18.3); item closed, docs/07 §15.6 updated.*
  *v1.18 (Q2 close-out): the code clock default switches to the 6 MHz prototype rate — c900/board.py gains the clock-domain constants (CPU_CLOCK_HZ 6 MHz [S: Hughes spec Rev 1.5], CPU_CLOCK_ANNOUNCED_HZ 10 MHz, APU_CLOCK_HZ 24 MHz) and Board.cpu_clock_hz; make_machine(cpu_clock_hz=...) and cli --cpu-clock (MHz, default 6.0) override it; Q2 fully resolved. Tier 1 note recorded: instruction budgets, the clock is metadata for reporting and the future Tier 2 scheduler. cli suite 3 → 6 checks; totals 686 checks / 15 suites ALL GREEN (fresh clone 609 pass, 77 skips).*
+ *v1.19 (6a): the lo-res color-option census and attribute decode land — 6a-1: Vol1.Low.Res boots fully on the lores config to a multi-user `Coherent login:` prompt (new pin, docs/07 §19.1); a full-boot census of the 8563 block 0x0180-0x01FF finds ZERO genuine events (the 6,431 in-range cycles are all MMU Special-I/O at port-low 0xF8/0xFC — census filter recorded, §19.2), so the color option is never exercised by surviving software: 6a-3 RETIRED, Q5 fully closed. CRTC register-usage table recorded (ROM phase full HD6845_PARAMS setup; Coherent phase R14/R15 cursor-only, no reads, §19.3). 6a-2: the Coherent lo-res kernel writes cell words BYTE-SWAPPED vs the ROM console (char high, attr 0x07 low — §19.4) and uses attr 0x07 exclusively, so exact attribute bit meanings stay [S]/[TBD]; c900/video/lores.py gains byte-order auto-detection (cell_order), order-aware decoders (cells/console_text/render) and attr_flags() effect decoding (flash 0x80, reverse 0x40, underline 0x10, half-bright 0x08 [S]; observed 0x20/0x07 decode normal [C]). video suite 30 → 50 checks (15 synthetic attribute checks + a real-ROM-gated Coherent Low.Res boot gate); totals 706 checks / 15 suites ALL GREEN (fresh clone 624 pass, 82 skips).*

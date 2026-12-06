@@ -205,11 +205,125 @@ def test_lores_gate():
           hex(board.video.crtc.cursor_address))
 
 
+def test_attributes():
+    """6a-2: attribute decoding and rendering. Effect bit meanings
+    are [S — docs/07 §19]; the two observed attrs 0x20 (ROM) and
+    0x07 (Coherent) must decode as normal text [C]."""
+    v = LoresConsole()
+    for rv in ROM_HD6845_PARAMS:
+        reg, val = rv >> 8, rv & 0xFF
+        v.write(0, LORES_REG_PORT, reg)
+        v.write(0, LORES_DATA_PORT, val)
+    # observed attributes render as normal (no effects) [C]
+    check('ROM boot attr 0x20 decodes as normal',
+          LoresConsole.attr_flags(0x20) == {
+              'flash': False, 'reverse': False,
+              'underline': False, 'half_bright': False})
+    check('Coherent attr 0x07 decodes as normal',
+          LoresConsole.attr_flags(0x07) == {
+              'flash': False, 'reverse': False,
+              'underline': False, 'half_bright': False})
+    check('attr 0x80 decodes as flash',
+          LoresConsole.attr_flags(0x80)['flash'] is True)
+    check('attr 0x40 decodes as reverse',
+          LoresConsole.attr_flags(0x40)['reverse'] is True)
+    check('attr 0x10 decodes as underline',
+          LoresConsole.attr_flags(0x10)['underline'] is True)
+    check('attr 0x08 decodes as half-brightness',
+          LoresConsole.attr_flags(0x08)['half_bright'] is True)
+    # attribute effects appear on rendered output: stamp "RV"
+    # at row 2 col 0 with reverse (0x40) and flash (0x80) attrs
+    base = (2 * 80 + 0) * 2
+    v.vram[base] = ord('R')
+    v.vram[base + 1] = 0x40
+    v.vram[base + 2] = ord('V')
+    v.vram[base + 3] = 0x80
+    grid = v.render()
+    check('render() applies reverse to the cell',
+          grid[2][0] == ('R', {'flash': False, 'reverse': True,
+                              'underline': False,
+                              'half_bright': False}))
+    check('render() applies flash to the cell',
+          grid[2][1] == ('V', {'flash': True, 'reverse': False,
+                              'underline': False,
+                              'half_bright': False}))
+    # byte-order auto-detection: the Coherent lo-res kernel writes
+    # cells byte-swapped vs the ROM console [C — docs/07 §19]
+    check('ROM-order stamp auto-detected as rom',
+          v.cell_order() == 'rom')
+    check('ROM-order cells() returns (char, attr)',
+          v.cells()[2][0] == (ord('R'), 0x40))
+    check('console_text decodes ROM-order text',
+          v.console_text()[2].startswith('RV '))
+    # clear and stamp the same text in Coherent order
+    v2 = LoresConsole()
+    for rv in ROM_HD6845_PARAMS:
+        reg, val = rv >> 8, rv & 0xFF
+        v2.write(0, LORES_REG_PORT, reg)
+        v2.write(0, LORES_DATA_PORT, val)
+    base = (2 * 80 + 0) * 2
+    v2.vram[base] = 0x07            # attr in low byte
+    v2.vram[base + 1] = ord('H')    # char in high byte
+    v2.vram[base + 2] = 0x07
+    v2.vram[base + 3] = ord('i')
+    check('Coherent-order stamp auto-detected as coherent',
+          v2.cell_order() == 'coherent')
+    check('Coherent-order cells() returns (char, attr)',
+          v2.cells()[2][0] == (ord('H'), 0x07))
+    check('console_text decodes Coherent-order text',
+          v2.console_text()[2].startswith('Hi '))
+    check('Coherent-order render carries the attr',
+          v2.render()[2][0] == ('H', LoresConsole.attr_flags(0x07)))
+
+
+def test_coherent_lores_gate():
+    """Real-ROM gate (6a): boot the committed Vol1.Low.Res image on
+    the lores config — the Coherent lo-res kernel boots fully to
+    its console [C — docs/07 §19 census boot], writes its screen
+    byte-swapped with attr 0x07 everywhere, and never touches the
+    8563 color-option block. Skipped when the ROMs/image are
+    absent (not committed)."""
+    image = os.path.join(HERE, '..', 'assets',
+                         'Coherent.0.7.3.Vol1.Low.Res.bin')
+    if not HAVE_ROMS or not os.path.exists(image):
+        skip('Coherent lo-res boot gate')
+        return
+    from c900.machine import make_machine
+    cpu, bus, board = make_machine(config='lores',
+                                   boot_roms=(ROM_LO, ROM_HI),
+                                   hd_image=image, floppy_image=image)
+    steps = 0
+    while steps < 9_600_000:
+        board.step()
+        steps += 1
+        if steps % 50_000 == 0:
+            if 'login:' in board.video.console_text_joined():
+                break
+    check('Low.Res boots on the lores config to the idle park',
+          cpu.pc == 0x300fc2, 'steps=%d pc=%06x' % (steps, cpu.pc))
+    text = board.video.console_text_joined()
+    check('Coherent screen decodes under auto-detected order',
+          'Coherent login:' in text, repr(text[-120:]))
+    check('byte order auto-detected as coherent',
+          board.video.cell_order() == 'coherent')
+    check('cursor sits just past the login prompt',
+          board.video.crtc.cursor_address == 0x60,
+          hex(board.video.crtc.cursor_address))
+    grid = board.video.cells()
+    nonblank = [(ch, a) for row in grid for (ch, a) in row
+                if ch != 0x20 and ch != 0x07]
+    check('every Coherent-written cell carries attr 0x07',
+          nonblank and all(a == 0x07 for (_c, a) in nonblank),
+          repr(sorted(set(a for _c, a in nonblank))))
+
+
 def main():
     test_port_protocol()
     test_vram_window()
     test_renderer()
+    test_attributes()
     test_lores_gate()
+    test_coherent_lores_gate()
     print('\ntest_video_lores: %d pass, %d fail, %d skipped'
           % (PASS, FAIL, SKIPPED))
     return 1 if FAIL else 0

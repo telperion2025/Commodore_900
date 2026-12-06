@@ -1049,3 +1049,84 @@ rows 20-24, control slots holding kernel code bytes) and
 the `# ` shell prompt at boot park (row 31 the only non-blank row),
 the `/etc/getty` echo, `Coherent login: `, `Coherent login: root`
 and the post-login `# ` prompt (13 checks).
+
+## 19. Milestone 6a — lo-res color-option census and attribute decode (2026-12-06, bites 6a-1 + 6a-2)
+
+### 19.1 Boot pin: Coherent Low.Res boots on the lores config [C]
+
+`Coherent.0.7.3.Vol1.Low.Res.bin` (hd AND floppy, per the rootdev
+lesson) boots fully on the lores config: the ROM diagnostics run on
+the 0x0410/12/18 console card, Coherent is chain-loaded, and the
+kernel reaches a multi-user `Coherent login:` prompt (row 1 of the
+screen, cursor at cell 0x60 = row 1 col 16, one cell past the
+16-char prompt) and then parks at the familiar idle HALT
+(pc 0x300fc2, ~9.0M steps). Unlike the hi-res boot there is no
+`load: kv: device busy` on screen — the lo-res kernel reaches
+multi-user init cleanly.
+
+### 19.2 8563 color-option census (bite 6a-1) [C]
+
+Session trace of ALL I/O traffic in the 8563 block 0x0180-0x01FF
+during the full boot (~9M steps):
+
+- 6,431 events fall numerically inside the block, but EVERY one of
+  them is an MMU Special-I/O cycle at port-low 0xF8/0xFC (address
+  0x01F8 x1, 0x01FC x6,430). The Z8010 MMU's SIO registers decode
+  at (cmd << 8) | portlow, and cmd-0x01 cycles land inside the 8563
+  range in our flat port decode; on real hardware Special I/O is a
+  separate bus cycle. **Census filter: port-low 0xF8/0xFC = MMU
+  SIO; anything else in 0x0180-0x01FF would be a genuine 8563
+  access.**
+- Genuine 8563-block events: **ZERO**.
+
+**Verdict [C]: the surviving Coherent software never touches the
+color option. 6a-3 (full MOS 8563 VDC model) is retired; Q5 is
+fully closed** (document-level resolution in §16.2 + this empirical
+census).
+
+### 19.3 CRTC register-usage table (0x0410/0x0412/0x0418) [C]
+
+977 CRTC events over the boot, in two phases:
+
+| Phase | Traffic | Detail |
+| --- | --- | --- |
+| ROM (step < 6M) | full setup, repeated | strobe 0x00; R0-R15 from the ROM's HD6845_PARAMS table (R0=0x61 R1=0x50 R2=0x52 R3=0x0F R4=0x19 R5=0x06 R6=0x19 R7=0x19 R8=0x02 R9=0x0D R10=0x0B R11=0x0C R12-R15=0); strobe 0x28 |
+| Coherent (step >= 6M) | select+data writes only | predominantly R14/R15 cursor updates (R15 walking 0x00-0xFF, cell-indexed, as the kernel prints); **zero CRTC reads** |
+
+The ROM and Coherent phases program IDENTICAL geometry (80x25,
+start 0) — the kernel never reprograms the CRTC, it only moves the
+cursor.
+
+### 19.4 Cell byte order and attribute census (bite 6a-2) [C]
+
+After the Coherent boot the visible 2,000 cells hold:
+
+- even offsets: 0x07 x2,000 (the attribute),
+- odd offsets: the text (`Coherent login:` + spaces).
+
+**The Coherent lo-res kernel writes cell words byte-swapped vs the
+ROM console: char in the HIGH byte, attr 0x07 in the low byte**
+(the ROM console: char even, attr 0x20 odd — §4b). A word write of
+(char << 8) | 0x07; the clear fill is (0x20 << 8) | 0x07.
+
+Attribute census across the whole boot: exactly TWO attribute
+values are ever written, both rendering as normal text —
+
+- 0x20 — the boot ROM's console (4b pin),
+- 0x07 — the Coherent kernel console, used exclusively.
+
+**So the exact attribute bit meanings cannot be decoded from
+surviving software** — no observed write sets any effect bit. The
+renderer (c900/video/lores.py, 6a-2) therefore:
+
+- auto-detects the cell byte order per screen (printable-ASCII
+  heuristic: ROM boot -> chars at even offsets, Coherent boot ->
+  chars at odd offsets); `text()` keeps the historical ROM-order
+  decode, `console_text()`/`cells()`/`render()` use the detected
+  order;
+- decodes effect bits as [S — Hughes spec option B: "reverse
+  video, flash, underline, half-brightness", exact bit meanings
+  TBD]: bit 7 (0x80) flash, bit 6 (0x40) reverse, bit 4 (0x10)
+  underline, bit 3 (0x08) half-brightness; bits 0-2, 5 form a
+  foreground shade field with no modelled effect [TBD]. The two
+  observed attrs 0x20 and 0x07 decode as normal (no effects) [C].
