@@ -31,13 +31,23 @@ two-keystroke manual-boot gate]:
   polls the completion byte instead of waiting for it, so Tier 1
   sets ``vi_pending`` and the flag is not yet delivered].
 
-Geometry: the image container is LBA-flat and accepts any size;
-the nominal drive geometry is 612 cylinders x 4 heads x 17 sectors
-x 512 bytes [S: Pleban bus.c machine_attach_disk — and his
-disk/hdd.bin is exactly 21307392 = 612*4*17*512 bytes]. The
-datamuseum MFM capture records 616 cylinders for the raw capture
-format [S: DDHF]; a flat image container follows Pleban's 612
-(this closes the docs/02 [TBD 3f] placeholder discrepancy).
+Geometry & the image container (7b): media addressing is a flat
+linear block number (LBA x 512 in the image) and the card accepts
+any image size. The nominal drive geometry is 612 cylinders x 4
+heads x 17 sectors x 512 bytes [S: Pleban bus.c
+machine_attach_disk — and his disk/hdd.bin is exactly 21307392 =
+612*4*17*512 bytes]; the datamuseum MFM capture records 616
+cylinders for the raw capture format [S: DDHF]; a flat image
+container follows Pleban's 612 (this closes the docs/02 [TBD 3f]
+placeholder discrepancy).
+
+The container is "image + sidecar": a geometry sidecar named
+``<image>.geom`` (one line: cylinders heads sectors_per_track
+bytes_per_sector) may sit next to the image and overrides the
+nominal geometry, so the Hughes-spec HDD options (20/40/67 MB)
+coexist as images without code changes. The sidecar is nominal
+metadata only — the card always addresses the medium LBA-flat, and
+a malformed or partial sidecar falls back to the default.
 """
 
 import os
@@ -63,10 +73,12 @@ GEOMETRY = (612, 4, 17, 512)
 class _Drive:
     """One attached medium: flat image + presence."""
 
-    def __init__(self, image_path=None):
+    def __init__(self, image_path=None, geometry=GEOMETRY):
         self.image = None
         self.image_path = image_path
         self.sectors = 0
+        self.geometry = geometry      # nominal (cyl, heads, spt, bps)
+        self.default_geometry = geometry
         self.load(image_path)
 
     def load(self, image_path):
@@ -77,6 +89,24 @@ class _Drive:
             with open(image_path, "rb") as f:
                 self.image = bytearray(f.read())
             self.sectors = len(self.image) // 512
+            self.geometry = self._read_sidecar(image_path,
+                                              self.default_geometry)
+
+    @staticmethod
+    def _read_sidecar(image_path, default):
+        """Geometry sidecar ``<image>.geom``: one line of four
+        integers (cylinders heads sectors/track bytes/sector).
+        Malformed -> the default (7b: nominal metadata only)."""
+        path = image_path + '.geom'
+        try:
+            with open(path, "r") as f:
+                parts = f.read().split()
+            vals = tuple(int(p) for p in parts)
+            if len(vals) == 4 and all(v > 0 for v in vals):
+                return vals
+        except (OSError, ValueError):
+            pass
+        return default
 
     @property
     def present(self):
@@ -106,8 +136,8 @@ class HardDiskController:
     """The disk-card doorbell device (hard disk + floppy)."""
 
     def __init__(self, hd_image=None, floppy_image=None):
-        self.hd = _Drive(hd_image)
-        self.floppy = _Drive(floppy_image)
+        self.hd = _Drive(hd_image)          # nominal 612x4x17x512 [S]
+        self.floppy = _Drive(floppy_image, geometry=None)
         self.cb_addr = CB_DEFAULT
         self.vi_pending = False        # [TBD 5b: not delivered yet]
         self.command_log = []           # (controller, opcode, lba, n, dma)

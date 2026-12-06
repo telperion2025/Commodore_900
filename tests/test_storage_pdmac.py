@@ -7,8 +7,8 @@ convention (error byte 0x0C == 0xFF), the SASI-style command block
 (opcode / LUN+LBA / block count / 24-bit DMA address), the
 completion statuses (0x00 ok, 0x80 read/write done, 0x81 bad
 opcode, 0x92 not ready), the completion echo (+0x0D/+0x0E), the
-floppy block at cb+0x10, ChangeCmdBlockAddr, and the LBA-flat
-image container.
+floppy block at cb+0x10, ChangeCmdBlockAddr, the LBA-flat image
+container, and the 7b geometry sidecar (<image>.geom).
 
 The machine-level gate boots the real EPROMs with a synthetic hard
 disk image attached, injects the two keystrokes of the manual-boot
@@ -316,8 +316,148 @@ def test_boot_block_gate():
         os.unlink(path)
 
 
+def test_container_sidecar():
+    """7b image container: geometry sidecar <image>.geom overrides
+    the nominal drive geometry (multiple HDD options coexist);
+    malformed sidecars fall back; addressing stays LBA-flat."""
+    with tempfile.NamedTemporaryFile(delete=False) as f:
+        f.write(bytes(1024))
+        path = f.name
+    try:
+        d = _Drive(path)
+        check('default geometry is Pleban\'s 612x4x17x512',
+              d.geometry == GEOMETRY, str(d.geometry))
+        check('floppy default has no nominal geometry',
+              _Drive(path, geometry=None).geometry is None)
+        with open(path + '.geom', 'w') as g:
+            g.write('80 5 17 512\n')     # a 40/67MB-class option
+        d.load(path)
+        check('sidecar geometry loads', d.geometry == (80, 5, 17, 512),
+              str(d.geometry))
+        with open(path + '.geom', 'w') as g:
+            g.write('garbage')
+        d.load(path)
+        check('malformed sidecar falls back to default',
+              d.geometry == GEOMETRY, str(d.geometry))
+        with open(path + '.geom', 'w') as g:
+            g.write('80 5 17')           # partial
+        d.load(path)
+        check('partial sidecar falls back to default',
+              d.geometry == GEOMETRY, str(d.geometry))
+        os.unlink(path + '.geom')
+        d.load(path)
+        check('geometry sidecar removed -> default again',
+              d.geometry == GEOMETRY, str(d.geometry))
+        check('addressing stays LBA-flat with any geometry',
+              d.read_blocks(1, 1) == bytes(512))
+    finally:
+        if os.path.exists(path + '.geom'):
+            os.unlink(path + '.geom')
+        os.unlink(path)
+
+
+def test_full_machine_gate():
+    """Real-ROM gate (milestone 7b): the FULL MACHINE on the bare
+    server config — multi-user boot from the Low.Res disk, serial
+    login on tty50, then a REAL hard-disk filesystem mounted and
+    read from the shell (mkdir /hd; mount /dev/hd0 /hd; ls /hd),
+    every block serviced by the WD1003 polling path [C — session
+    census, docs/07 §22]. Skipped when the boot ROM dumps are
+    absent."""
+    if not HAVE_ROMS:
+        skip('full-machine 7b gate')
+        return
+    image = os.path.join(HERE, '..', 'assets',
+                         'Coherent.0.7.3.Vol1.Low.Res.bin')
+    if not os.path.exists(image):
+        skip('full-machine 7b gate (Low.Res image absent)')
+        return
+    from c900.machine import make_machine
+    cpu, bus, board = make_machine(
+        config='server', boot_roms=(ROM_LO, ROM_HI),
+        hd_image=image, floppy_image=image)
+    hdc = [d for d in bus.devices.values()
+           if isinstance(d, HardDiskController)][0]
+    scc = board.scc_console
+
+    def run_until(pred, cap, report=100_000):
+        n = 0
+        while n < cap:
+            board.step()
+            n += 1
+            if n % report == 0 and pred():
+                return True
+        return pred()
+
+    def settle(n):
+        run_until(lambda: False, n)
+
+    def send_line(line, cap=1_500_000):
+        for ch in line:
+            scc.send(ch)
+            n = 0
+            while scc.ch[1].rx_avail and n < cap:
+                board.step()
+                n += 1
+            if scc.ch[1].rx_avail:
+                return False
+            settle(200_000)
+        return True
+
+    # boot to the multi-user getty banner on the tty50 line
+    check('server config reaches the multi-user login banner',
+          run_until(lambda: b'Coherent login:' in bytes(scc.output),
+                    24_000_000))
+    hd_boot = [e for e in hdc.command_log if e[0] == 'hd']
+    check('boot-phase hd commands flowed through the card',
+          len(hd_boot) >= 1, str(len(hdc.command_log)))
+
+    # serial login (let init settle first: early respawns race the
+    # banner window; a stable banner count makes login deterministic)
+    ok = False
+    for _ in range(3):
+        banners = bytes(scc.output).count(b'Coherent login:')
+        settle(2_000_000)
+        if bytes(scc.output).count(b'Coherent login:') != banners:
+            continue
+        if not send_line('root\n'):
+            continue
+        if run_until(lambda: bytes(scc.output).rstrip().endswith(b'#'),
+                     8_000_000):
+            ok = True
+            break
+    check('serial login on tty50 reaches the shell',
+          ok, bytes(scc.output[-120:]).decode('latin-1'))
+
+    # mount the real hard disk and read its filesystem
+    mark = len(hdc.command_log)
+    ok = send_line('mkdir /hd\n')
+    ok = ok and send_line('mount /dev/hd0 /hd\n')
+    settle(1_500_000)
+    mount_hd = [e for e in hdc.command_log[mark:] if e[0] == 'hd']
+    check('mount /dev/hd0 reads the superblock via the hd path',
+          ok and any(e[1] == 0x08 and e[2] == 1 for e in mount_hd),
+          str(mount_hd))
+
+    before = len(scc.output)
+    mark = len(hdc.command_log)
+    check('ls /hd sends a command', send_line('ls /hd\n'))
+    settle(1_500_000)
+    tail = bytes(scc.output[before:])
+    ls_hd = [e for e in hdc.command_log[mark:]
+             if e[0] == 'hd' and e[1] == 0x08]
+    check('ls /hd reads the hd filesystem (lba 2 + more)',
+          len(ls_hd) >= 2 and any(e[2] == 2 for e in ls_hd),
+          str(ls_hd))
+    check('hd root listing appears on the serial terminal',
+          b'coherent' in tail and b'bin' in tail,
+          tail[:120].decode('latin-1'))
+    check('shell prompt returns', tail.rstrip().endswith(b'#'))
+
+
 def main():
     test_geometry_pin()
+
     test_armed_convention()
     test_statuses()
     test_port_range()
@@ -325,7 +465,9 @@ def main():
     test_change_cmdblk()
     test_vi_flag()
     test_drive_container()
+    test_container_sidecar()
     test_boot_block_gate()
+    test_full_machine_gate()
     print('\ntest_storage_pdmac: %d pass, %d fail, %d skipped'
           % (PASS, FAIL, SKIPPED))
     return 1 if FAIL else 0

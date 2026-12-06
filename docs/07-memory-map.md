@@ -1377,3 +1377,78 @@ is idle; no VI with MIE clear) plus the gated multi-user login
 test — the serial prompt, the armed register body, the untouched
 Aux chips, the consumed chars and the final `Coherent login: root`
 + `#` transcript.
+
+## 22. Milestone 7b — the full machine on the server config + the image container (2026-12-06)
+
+### 22.1 The full-machine census [C]
+
+Bite 7b's two deliverables, delivered and gated:
+
+**1. The image container (code).** The 5a container was LBA-flat
+and size-agnostic but carried no geometry; docs/02 §1.4's
+"sector image + sidecar header carrying the geometry, so multiple
+HDD options coexist" is now implemented: a geometry sidecar named
+`<image>.geom` (one line: `cylinders heads sectors_per_track
+bytes_per_sector`) may sit next to any image and overrides the
+nominal drive geometry (default: Pleban's 612x4x17x512, the §7 pin;
+the floppy carries no nominal geometry). The sidecar is NOMINAL
+METADATA only — the card always addresses media LBA-flat in
+512-byte blocks, and a malformed or partial sidecar falls back to
+the default (checked; the first implementation fell back to the
+previously LOADED geometry on reload — a real bug, fixed by
+keeping the constructor default separate). `hdc.hd.geometry`
+exposes it; `make_machine` needs no new parameters.
+
+**2. The full-machine gate [C].** The milestone-7 row is "Server
+config: serial terminals + HDD image | Full machine" — proven
+live: boot the bare SERVER config (no video card) with the Low.Res
+Vol 1 image on hd AND floppy (the rootdev doctrine: the kernel
+roots on the floppy; a mixed pair breaks the boot):
+
+- ~8.91M steps: the multi-user `Coherent login:` banner on the
+  tty50 serial line (main SCC chB). The tty80 (video) getty of a
+  video-equipped boot is absent here — with no console card,
+  only the tty50 getty comes up on the serial console. NEW PIN:
+  the SERVER config reaches MULTI-USER (the 7a-1 census ended at
+  the single-user shell because it used the Hi.Res disk, whose
+  /drv/kv is dead — §21.3's doctrine applies per-disk, not
+  per-config). A startup race exists: the first census run saw
+  TWO `Coherent login:` banners (an init respawn window) and the
+  injected login was eaten; letting init settle (~2M steps, banner
+  count stable) before typing makes the login deterministic
+  (retried up to 3x in the gate).
+- Serial login `root` + Enter on tty50 -> `# ` shell prompt
+  (~9.55M steps), every char consumed via the SCC Rx interrupt.
+- From that shell, real disk I/O through the WD1003 polling path:
+  `ls /` and `cat /etc/rc` are serviced by ~408 boot-phase and
+  33/21 session-phase FLOPPY commands (the root fs lives on the
+  floppy — fd READs, LBA-flat, DMA 0x080400-class buffers), all
+  completing via the polled status byte at cb+0x0C.
+- The HARD-DISK path in-session: `mkdir /hd; mount /dev/hd0 /hd`
+  issues the superblock READ (hd, opcode 0x08, lba 1), then
+  `ls /hd` issues hd READs lba 2 + lba 25 and lists the HD's own
+  root filesystem (.profile bin coherent dev drv etc f0 hdcoherent
+  kit lib mnt tmp usr) on the serial terminal. A REAL hard-disk
+  filesystem, mounted and read inside a multi-user serial session
+  on the bare server machine — the "Full machine" row, met.
+
+**Why the mount route.** The Coherent root has mount points /f0
+(empty) and /hdcoherent — the latter is a FILE, not a directory
+(`mount: /hdcoherent: not a directory`), so the session creates
+/hd and mounts /dev/hd0 there. /dev carries the full block/raw
+pair (hd0-hd3, rhd0-rhd3, rhdall0/rhdall1, fd1, rfd1).
+
+**Gate:** tests/test_storage_pdmac.py `test_full_machine_gate`
+(real-ROM-gated): server-config boot to the banner, boot-phase hd
+command presence, serial login to `# `, mount superblock READ lba
+1, `ls /hd` READs (lba 2 + more), the hd root listing on the
+serial terminal, and the returning shell prompt. Plus
+`test_container_sidecar` (7 checks): default geometry, sidecar
+load, malformed/partial fallback, removal, LBA-flat addressing
+unaffected. Suite 41 -> 56 checks.
+
+Verdict: the WD1003 polling model itself was already delivered at
+5a (docs/07 §7: the controller never raises its completion
+interrupt, the Z8000 polls the done flag — modelled from the
+first doorbell); 7b adds the container sidecar and the full-machine
+proof, and milestone 7 is COMPLETE.
