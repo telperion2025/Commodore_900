@@ -1203,3 +1203,20 @@ interactive session (totals ~35k I/O cycles, 64 unknown):
 | unknown-port READS | 0 | — | — |
 
 The Aux writes are plain SCC register programming (WR4 x16-clock,
+sync chars 0x56/0x11, baud etc.) at kernel init — no reads, no
+traffic afterwards. **No blitter-shaped pattern (source/dest/
+extent + trigger) exists anywhere in the census.** All hi-res
+screen updates are CPU-driven RAM writes into the 0x3E0000 window
+(ROM glyph console §12, kernel console §18).
+
+### 20.3 Bite 6b-4: verdict — Q4 closed [C]
+
+No surviving software exercises a blitter: the surviving disks
+carry no graphics binaries at all, and neither the boot, the
+kernel, nor any interactive session touches a port beyond the
+documented set. **Q4 (hi-res blitter chipset and register
+interface) is closed as NOT EXERCISED by surviving software; the
+hi-res card needs only its RAM window (plus the 0x0404 strobe,
+role TBD). 6b-3 (blitter model) is retired.** Milestone 6 gate
+re-scope: the graphics path that DOES exist — the kernel console —
+is decoded and asserted since 6-prep (§18).
