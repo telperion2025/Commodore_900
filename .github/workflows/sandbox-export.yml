@@ -16,7 +16,7 @@ jobs:
           mkdir -p export
           cp -r c900 tests tools docs README.md .gitignore export/
           tar -C export -czf repo.tgz .
-          tar -C . -czf assets.tgz assets --exclude=assets/keyboard
+          tar -czf assets.tgz assets --exclude=assets/keyboard
       - name: commit
         run: |
           git config user.name "sandbox-export"
