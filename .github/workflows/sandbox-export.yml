@@ -2,7 +2,7 @@ name: sandbox-export
 on:
   push:
     branches: [sandbox-export]
-    paths-ignore: ['repo.tgz']
+    paths-ignore: ['repo.tgz', 'assets.tgz']
 permissions:
   contents: write
 concurrency: sandbox-export
@@ -16,10 +16,11 @@ jobs:
           mkdir -p export
           cp -r c900 tests tools docs README.md .gitignore export/
           tar -C export -czf repo.tgz .
+          tar -C . -czf assets.tgz assets --exclude=assets/keyboard
       - name: commit
         run: |
           git config user.name "sandbox-export"
           git config user.email "action@users.noreply.github.com"
-          git add repo.tgz
+          git add repo.tgz assets.tgz
           git commit -m "export repo snapshot" || echo "no changes"
           git push
