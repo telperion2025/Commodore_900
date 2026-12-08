@@ -31,8 +31,8 @@ SUITES = [
     ('login-shell', 'test_login_shell.py'),
     ('aux-scc', 'test_aux_scc.py'),
     ('cli', 'test_cli.py'),
+    ('mkcoherent', 'test_mkcoherent_tool.py'),
 ]
-
 
 def main():
     old_argv = sys.argv[:]
@@ -62,7 +62,6 @@ def main():
         worst = max(worst, code)
     print('=== %s ===' % ('ALL GREEN' if worst == 0 else 'FAILURES'))
     sys.exit(worst)
-
 
 if __name__ == '__main__':
     main()
