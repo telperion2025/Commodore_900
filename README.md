@@ -28,6 +28,11 @@ The C900 is a **recorded exception** to two campaign rules (see campaign `docs/0
 
 Coherent 0.7.3 (Z8000 port) boots from a disk image to a multi-user shell prompt, on an emulator whose device models (MMU, video, storage, serial) are all written from scratch in this campaign, on a CPU core of recorded provenance that passes the conformance suite.
 
+## Tools
+
+- `tools/gen_tables.py` / `tools/difftest.py` — dispatch-table regeneration and the differential fuzz oracle (CI).
+- `tools/mkcoherent.py` — **headless disk-image factory**: boots the real Coherent 0.7.3 (boot EPROMs + Vol 1 image), logs in as root over the emulated console, swaps in a blank diskette and builds a working filesystem with Coherent's own `/etc/mkfs` (Release Notes §4 recipe: `/dev/fd1`, 2300 blocks, mount at `/f0`), then **flushes the medium back to the image file** — the save path the PDMAC card never had (its writes lived only in RAM). Usage: `python3 tools/mkcoherent.py out.img --verify`. ROM-gated end-to-end test: `tests/test_mkcoherent_tool.py`.
+
 ## ROM and disk-image policy
 
 ROM and disk images are stored in this repository **purely for development** of this emulator. This policy exists because **actual ROMs are necessary to develop quickly and to test fidelity** — against a machine with no other reference implementation, only the real dumps can answer "is the emulator right".

@@ -86,7 +86,7 @@ def scan_codes(line):
         if ch not in SCAN:
             raise SystemExit('cannot type %r (no ktab entry; the '
                              'typed alphabet is lowercase letters, '
-                             'digits and  - = [ ] ; ' ` \\ , . / * '
+                             'digits and  - = [ ] ; \' ` \\ , . / * '
                              'space)' % ch)
         codes.append(SCAN[ch])
     codes.append(SCAN['\r'])
