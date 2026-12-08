@@ -34,6 +34,7 @@ SUITES = [
     ('mkcoherent', 'test_mkcoherent_tool.py'),
 ]
 
+
 def main():
     old_argv = sys.argv[:]
     results = []
