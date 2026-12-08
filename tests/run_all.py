@@ -31,6 +31,7 @@ SUITES = [
     ('login-shell', 'test_login_shell.py'),
     ('aux-scc', 'test_aux_scc.py'),
     ('cli', 'test_cli.py'),
+    ('mkcoherent', 'test_mkcoherent_tool.py'),
 ]
 
 
