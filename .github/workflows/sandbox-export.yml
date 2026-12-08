@@ -2,7 +2,7 @@ name: sandbox-export
 on:
   push:
     branches: [sandbox-export]
-    paths-ignore: ['repo.tgz', 'assets.tgz']
+    paths-ignore: ['repo.tgz', 'assets.tgz', 'export.log']
 permissions:
   contents: write
 concurrency: sandbox-export
@@ -13,14 +13,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: pack
         run: |
+          set -x
+          ls -la . assets >> export.log 2>&1 || true
           mkdir -p export
-          cp -r c900 tests tools docs README.md .gitignore export/
-          tar -C export -czf repo.tgz .
-          tar -czf assets.tgz assets --exclude=assets/keyboard
+          cp -r c900 tests tools docs README.md .gitignore export/ >> export.log 2>&1
+          tar -C export -czf repo.tgz . >> export.log 2>&1
+          tar -czf assets.tgz assets --exclude=assets/keyboard >> export.log 2>&1
+          echo PACK_OK >> export.log
       - name: commit
+        if: always()
         run: |
           git config user.name "sandbox-export"
           git config user.email "action@users.noreply.github.com"
-          git add repo.tgz assets.tgz
+          git add repo.tgz assets.tgz export.log
           git commit -m "export repo snapshot" || echo "no changes"
           git push
