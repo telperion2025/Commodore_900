@@ -1,0 +1,29 @@
+.:
+total 320
+drwxr-xr-x 9 runner runner   4096 Dec  8 10:14 .
+drwxr-xr-x 3 runner runner   4096 Dec  8 10:14 ..
+drwxr-xr-x 7 runner runner   4096 Dec  8 10:14 .git
+drwxr-xr-x 3 runner runner   4096 Dec  8 10:14 .github
+-rw-r--r-- 1 runner runner    445 Dec  8 10:14 .gitignore
+-rw-r--r-- 1 runner runner   1074 Dec  8 10:14 LICENSE
+-rw-r--r-- 1 runner runner  15188 Dec  8 10:14 README.md
+-rw-r--r-- 1 runner runner   2741 Dec  8 10:14 THIRD_PARTY_NOTICES.md
+drwxr-xr-x 3 runner runner   4096 Dec  8 10:14 assets
+drwxr-xr-x 6 runner runner   4096 Dec  8 10:14 c900
+drwxr-xr-x 2 runner runner   4096 Dec  8 10:14 docs
+-rw-r--r-- 1 runner runner      0 Dec  8 10:14 export.log
+-rw-r--r-- 1 runner runner 259457 Dec  8 10:14 repo.tgz
+drwxr-xr-x 2 runner runner   4096 Dec  8 10:14 tests
+drwxr-xr-x 2 runner runner   4096 Dec  8 10:14 tools
+
+assets:
+total 3460
+drwxr-xr-x 3 runner runner    4096 Dec  8 10:14 .
+drwxr-xr-x 9 runner runner    4096 Dec  8 10:14 ..
+-rw-r--r-- 1 runner runner 1184768 Dec  8 10:14 Coherent.0.7.3.Vol1.Hi.Res.bin
+-rw-r--r-- 1 runner runner 1184656 Dec  8 10:14 Coherent.0.7.3.Vol1.Low.Res.bin
+-rw-r--r-- 1 runner runner 1184640 Dec  8 10:14 Coherent.0.7.3.Vol2.bin
+drwxr-xr-x 2 runner runner    4096 Dec  8 10:14 keyboard
+tar: The following options were used after non-option arguments.  These options are positional and affect only arguments that follow them.  Please, rearrange them properly.
+tar: --exclude ‘assets/keyboard’ has no effect
+tar: Exiting with failure status due to previous errors
