@@ -49,13 +49,14 @@ comments; no PyReveng3 code is vendored. Should code derived from
 PyReveng3 ever land in `tools/`, the BSD-2-Clause notice must
 accompany it.
 
-## 3. Michal Pleban — cbm2-cbm900-emulator (Apache-2.0, cited not copied)
+## 3. Michal Pleban — C900 emulators (Apache-2.0 / MIT, cited as reference)
 
-C900 device behaviour marked [S] in docs/07 was cross-checked against
-Michal Pleban's Commodore 900 emulator
-(github.com/MichalPleban/cbm2-cbm900-emulator, Apache-2.0). No code
-from that repository is incorporated here; this notice records the
-prior-art citation. Copyright (c) Michal Pleban; Apache License 2.0.
+Behaviour marked [S] in docs/07 cites Michal Pleban's Commodore 900
+emulators as a reference: github.com/MichalPleban/cbm2-cbm900-emulator
+(Apache-2.0) and github.com/MichalPleban/commodore-900-emulator (MIT).
+All such behaviour is cross-checked against the real ROM dumps in this
+repo's gates. Copyright (c) Michal Pleban; Apache License 2.0 / MIT as
+applicable to his respective repositories.
 
 ## 4. ROM and disk images (not code)
 

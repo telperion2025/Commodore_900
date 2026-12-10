@@ -20,7 +20,10 @@ mounted and read in-session. 767 checks across 16 suites pass
 (`python3 tests/run_all.py`; 655 on a fresh clone, the real-ROM-gated 96
 skip until the EPROMs are fetched per docs/07 §1). From-scratch Z8001 core,
 full Z8010 MMU, CIO keyboard, SCC serial, 6545 CRTC, PDMAC disk card — all
-modelled and exercised end to end.
+modelled and exercised end to end. The 767-check figure is the **full local
+run with the EPROMs fetched**; on a fresh clone, CI enforces 655 passing
+checks plus exactly 15 ROM-gated skip sites (no real-ROM access). Status
+lines cite only CI-gated runs.
 
 Run it:
 
@@ -51,7 +54,7 @@ Coherent 0.7.3 (Z8000 port) boots from a disk image to a multi-user shell prompt
 
 ## ROM and disk-image policy
 
-ROM and disk images are stored in this repository **purely for development** of this emulator. This policy exists because **actual ROMs are necessary to develop quickly and to test fidelity** — only the real dumps can answer "is the emulator right". (Prior art exists and is credited: Michal Pleban's Apache-2.0 C900 emulator, github.com/MichalPleban/cbm2-cbm900-emulator, informed several [S] hardware marks in docs/07 — see docs/08 §1. Our implementation is independent and validated against the real dumps.)
+ROM and disk images are stored in this repository **purely for development** of this emulator. This policy exists because **actual ROMs are necessary to develop quickly and to test fidelity** — only the real dumps can answer "is the emulator right". (Prior art exists and is credited: Michal Pleban's C900 emulators — github.com/MichalPleban/cbm2-cbm900-emulator (Apache-2.0) and github.com/MichalPleban/commodore-900-emulator (MIT) — are cited as the reference for several [S] hardware marks in docs/07, cross-checked against the real dumps; see docs/08 §1.)
 
 - The **Coherent 0.7.3 disk images** derive from Mark Williams Coherent, open-sourced in 2015 under BSD-3-Clause; the provenance of the C900-specific 0.7.3 port against that release is tracked as an open item.
 - The **Commodore/MOS boot ROM dumps are third-party copyright** (Commodore/MOS). They are **not committed** and **not redistributed** by this project: users who want the real-ROM gates fetch them themselves via the pinned-MD5 path in docs/07 §1 (PHK's PyReveng3 dumps). Development-only use on the user's own machine; the synthetic-ROM repo (telperion2025/Commodore_900_synthrom) is the long-term copyright-clean replacement.
