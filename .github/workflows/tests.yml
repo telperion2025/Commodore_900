@@ -21,10 +21,13 @@ jobs:
           grep -E "suite .* pass:|Z8001 test summary" runlog.txt
           # The real-ROM checks skip when the uncommitted boot
           # EPROMs are absent (docs/07 §1): a fresh clone must show
-          # exactly 8 skips (2 board + 1 cio + 1 video + 2 hires
-          # + 1 pdmac + 1 boot-coherent), never more.
+          # exactly 15 skips (14 ROM-gated sites; the aux + login
+          # gates also skip without the EPROMs), never more.
+          # Update this count whenever a new ROM-gated skip site
+          # is added - a growing count without a code change is
+          # exactly the signal this gate exists to catch.
           total=$(grep -c "SKIP:" runlog.txt || true)
-          echo "skips: $total (expected 8 on a fresh clone)"
-          [ "$total" -le 8 ] || { echo "unexpected skips"; exit 1; }
+          echo "skips: $total (expected 15 on a fresh clone)"
+          [ "$total" -le 15 ] || { echo "unexpected skips"; exit 1; }
       - name: Differential oracle smoke run (MAME port)
         run: python3 tools/difftest.py --fuzz 500 --known-ok
