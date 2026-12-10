@@ -49,7 +49,15 @@ comments; no PyReveng3 code is vendored. Should code derived from
 PyReveng3 ever land in `tools/`, the BSD-2-Clause notice must
 accompany it.
 
-## 3. ROM and disk images (not code)
+## 3. Michal Pleban — cbm2-cbm900-emulator (Apache-2.0, cited not copied)
+
+C900 device behaviour marked [S] in docs/07 was cross-checked against
+Michal Pleban's Commodore 900 emulator
+(github.com/MichalPleban/cbm2-cbm900-emulator, Apache-2.0). No code
+from that repository is incorporated here; this notice records the
+prior-art citation. Copyright (c) Michal Pleban; Apache License 2.0.
+
+## 4. ROM and disk images (not code)
 
 The Coherent 0.7.3 disk images in `assets/` and the uncommitted C900
 boot EPROM dumps are Commodore/MOS firmware or Mark Williams Coherent

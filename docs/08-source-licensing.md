@@ -78,10 +78,30 @@ material is used (docs/01, 06, 07 and code headers).
   no-redistribution doctrine as the ROM dumps. With thanks to the
   vintagecomputer.ca maintainer for preserving this material.
 
+### Michal Pleban — cbm2-cbm900-emulator (prior art, credited 2026-12-10)
+
+- **Repo:** https://github.com/MichalPleban/cbm2-cbm900-emulator —
+  "Commodore 900 emulator for the Commodore CBM-II machines".
+  **Licence: Apache-2.0** (LICENSE in the repo root, verified via the
+  GitHub API). Pleban has been publicly reverse-engineering the C900
+  for years (FOSDEM 2024 talk on a Z8000 card that boots the C900 BIOS;
+  FOSDEM 2025 "Raiders of the lost hard drive"); his emulator is the
+  main prior art for this machine.
+- **What we use:** his emulator's device models and analyses (`bus.c`,
+  `cpu.c`, `scc.asm` and related files) were consulted as a reference for
+  the [S]-marked hardware behaviour in docs/07 and the device units
+  (SCC/CIO/board). **No code is copied** — Apache-2.0 would permit it
+  with notice retention, but our implementations are independently
+  written against the primary documents (Hughes spec, Zilog manuals,
+  PyReveng3 annotations) and validated against the real ROM dumps, so
+  this is a citation, not a derivation. No licence obligations are
+  triggered by consulting/citing.
+
 ## 2. Datasheets and code references
 
 | Source | Licence | Use |
 |---|---|---|
+| **Michal Pleban, cbm2-cbm900-emulator** | Apache-2.0 | Prior-art reference for C900 device behaviour ([S] marks in docs/07); cited, no code copied — see §1 |
 | Zilog **Z8010 MMU Product Specification** (Apr 1985), Z8000 Family Data Book (1988), Z8000 CPU Technical Manual (Mar 81) — bitsavers/ archive.org scans | Zilog datasheets; historical documents reproduced by archive sites; quoted within fair research use, credited per fact | Primary arbiter for the Z8001 core and Z8010 MMU semantics (docs/04, 06; [S] marks) |
 | **MAME Z8000 core** (Juergen Buchmueller, Ernesto Corvi) | BSD-3-Clause | Instruction-encoding tables (`c900/cpu/opmap.json`, credited in header); the decode-table source `c900/cpu/z8000tbl.hxx` is vendored with its BSD-3 notice retained (THIRD_PARTY_NOTICES.md §1) and regenerated via `tools/gen_tables.py` into `c900/cpu/z8000tbl.json` + `opmap.json` (`--check` in CI); behavioural reference for the differential harness; the `c900/cpu/z8001.py` + `_ops.py` port is a recorded doctrine exception |
 | **MAME C900 driver** (`src/mame/commodore/c900.cpp`) | BSD-3-Clause | Config reference only; it does not model the Z8010 |
