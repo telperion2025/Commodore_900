@@ -30,9 +30,11 @@ python3 tests/run_all.py          # full conformance suite
 python3 tools/mkcoherent.py out.img --verify   # headless disk factory
 ```
 
-Sibling repos: [Commodore_900_P](https://github.com/telperion2025/Commodore_900_P)
-(Free Pascal port, the fast/strict one), [Commodore_900_V3](https://github.com/telperion2025/Commodore_900_V3)
-(performance rewrite, ~9.5M steps/s, interactive CLI),
+Sibling repos: [Commodore_900_V3](https://github.com/telperion2025/Commodore_900_V3)
+(the canonical Free Pascal emulator — performance rewrite, ~9.5M steps/s,
+interactive CLI; strict MMU translation by default),
+[Commodore_900_P](https://github.com/telperion2025/Commodore_900_P) (archived
+2026-12-10; was the strict-semantics port),
 [Commodore_900_synthrom](https://github.com/telperion2025/Commodore_900_synthrom)
 (clean-room synthetic boot ROM), [Commodore_900_software](https://github.com/telperion2025/Commodore_900_software)
 (the software catalogue). The full milestone-by-milestone history moved to
