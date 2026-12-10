@@ -34,8 +34,8 @@ python3 tools/mkcoherent.py out.img --verify   # headless disk factory
 ```
 
 Sibling repos: [Commodore_900_V3](https://github.com/telperion2025/Commodore_900_V3)
-(the canonical Free Pascal emulator — performance rewrite, ~9.5M steps/s,
-interactive CLI; strict MMU translation by default),
+(the canonical Free Pascal emulator — ~7.0M steps/s with strict MMU
+translation by default, ~9.5M opt-in fast mode, interactive CLI),
 [Commodore_900_P](https://github.com/telperion2025/Commodore_900_P) (archived
 2026-12-10; was the strict-semantics port),
 [Commodore_900_synthrom](https://github.com/telperion2025/Commodore_900_synthrom)
