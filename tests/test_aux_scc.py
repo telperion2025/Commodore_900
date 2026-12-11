@@ -328,6 +328,52 @@ def test_terminal_login_gate():
     check('login -> shell chain: shell prompt on the serial line',
           logged and tx.rstrip().endswith(b'#'), repr(tx[-40:]))
 
+    # ---- logging out ----
+    # Coherent 0.7.3's interactive sh ignores the exit builtin: the
+    # manual says exit "does not terminate" an interactive shell [S:
+    # Coherent 3.1 manual, exit], and the 0.7.3 /bin/sh code for longjmp
+    # code 8 (RUEXITS) only leaves its command loop when not interactive
+    # [C: decoded from the Vol1 binary; later MWC sh source adds
+    # 'rcode == RUEXITS' to that test]. End-of-file (Ctrl-D, the tty
+    # EOF character) is how a user logs out: getty prints a fresh login
+    # prompt.
+    def send_line(s):
+        for ch in s:
+            main_scc.send(ch)
+            for _ in range(2_000_000):
+                board.step()
+                if not main_scc.ch[CH_B].rx_avail:
+                    break
+
+    logins = bytes(main_scc.output).count(b'Coherent login: ')
+    mark = len(main_scc.output)
+    send_line('exit\n')
+    back = False
+    for i in range(6_000_000):
+        board.step()
+        if i % 1000:
+            continue
+        tail = bytes(main_scc.output)[mark:]
+        if tail.endswith(b'# ') and len(tail) >= 2:
+            back = True
+            break
+    tx = bytes(main_scc.output)
+    check('0.7.3 interactive sh: exit leaves the shell running '
+          '(prompt back)',
+          back and tx.count(b'Coherent login: ') == logins,
+          repr(tx[mark:mark + 60]))
+    mark = len(main_scc.output)
+    send_line('\x04')
+    out_ok = False
+    for i in range(15_000_000):
+        board.step()
+        if i % 1000 == 0 and (bytes(main_scc.output)
+                              .count(b'Coherent login: ') > logins):
+            out_ok = True
+            break
+    check('Ctrl-D (EOF) logs out: getty prints a fresh login prompt',
+          out_ok, repr(bytes(main_scc.output)[mark:mark + 60]))
+
 
 def main():
     test_register_law()
