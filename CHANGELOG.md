@@ -12,3 +12,5 @@ Moved verbatim from the README Status section (2026-12-10). Newest last.
 - [x] MMU (Z8010) full translation (3b/3d: SIO wiring + segment-trap acknowledge cycle)
 - [ ] Device models (6545 console, WD1003 HDD, FDC) — 3f landed the Z8036 CIO (U78 keyboard channel + U66) and the Z80C30 SCC Tier 2; 4a landed the 6545-1 CRTC register model; 4b wired the console card (CRTC ports + character VRAM + renderer, `config='lores'`)
 - [x] Coherent 0.7.3 boot — 5c: `Coherent login:` prompt and root shell session ([tests/test_login_shell.py](tests/test_login_shell.py))
+
+- **2026-12-11 — keyboard Shift, key release and Backspace (handover item 8).** The CIO keyboard channel gains `release()`: a break latches code|0x80 and reads PCDATA bit 2 = 1, the flag the Coherent kernel's Port A ISR uses for make/break (`and r1,#4` on port 0x1F) [C]. New `c900/keyboard.py` maps host characters to key events from the kernel's own ktab (Shift 0x2A/0x36, Backspace 0x0E, Ctrl 0x1D, `*` = 0x37). Capitals, `|`, `>`, `&` and Backspace now reach Coherent on the hires and lores consoles. Checks: cio +14, login-shell +4 (17), video-lores +2. docs/07 §15.7 corrects the old "0x36 = `*`" pin.

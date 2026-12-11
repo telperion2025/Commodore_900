@@ -21,6 +21,12 @@ authentic binaries and authentic keyboard hardware:
    chain (/etc/passwd root has an empty password [C: image, inode
    94]) and the post-login shell prompt '# ' arrives as
    single-char write(4) syscalls [C: regs[12] = '#', ' '].
+4. Shift, key release and Backspace (handover item 8): typing
+   'echo Ab<BS>Cd | cat' (capitals and '|' as left-Shift make/key/
+   break, Backspace = scan code 0x0E, the Shift release through CIO
+   PCDATA bit 2 [C: kernel ktab + Port A ISR, docs/07 §15.7]) must
+   print 'ACd' through the pipe, and 'echo Hi>/tmp/kb && cat /tmp/kb'
+   must read 'Hi' back through '>' and '&&'.
 
 Console observation (6-prep-b): the kernel console renders to video
 in its own font, which the hires renderer now decodes — a second
@@ -51,6 +57,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(
     os.path.abspath(__file__)), '..'))
 
 from c900.machine import make_machine
+from c900.keyboard import text_events
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROM_DIR = os.path.join(HERE, '..', 'assets', 'roms')
@@ -124,6 +131,20 @@ def type_scan_codes(cpu, board, codes):
         kb._latched = code
         kb._ready = True
         kb.regs[8] |= 0x20           # REG_PACS IP
+        for _ in range(CONSUME_STEPS):
+            board.step()
+            if not kb._ready:
+                break
+        for _ in range(SETTLE_STEPS):
+            board.step()
+
+
+def type_events(cpu, board, events):
+    """Inject key events (make = press, break = release) with the
+    same consume + settle pacing as type_scan_codes."""
+    kb = board.keyboard
+    for code, is_break in events:
+        (kb.release if is_break else kb.press)(chr(code))
         for _ in range(CONSUME_STEPS):
             board.step()
             if not kb._ready:
@@ -217,6 +238,27 @@ def test_login_shell():
     check("post-login shell prompt '#' on the last SCREEN row",
           screen[31].lstrip().startswith('#'),
           repr(screen[31].rstrip()))
+
+    # ---------------- phase 4: Shift, release, Backspace, | > & ---
+    type_events(cpu, board, text_events('echo Ab\bCd | cat\r'))
+    for _ in range(PHASE_STEPS):
+        board.step()
+    rows = [l.strip() for l in board.video.kernel_text()]
+    check("shifted line typed: '# echo ACd | cat' on the SCREEN "
+          '(capitals, Shift release, Backspace, |)',
+          '# echo ACd | cat' in rows,
+          repr([r for r in rows if r]))
+    check("pipe output 'ACd' on its own SCREEN row",
+          'ACd' in rows, repr([r for r in rows if r]))
+    type_events(cpu, board, text_events('echo Hi>/tmp/kb && cat /tmp/kb\r'))
+    for _ in range(PHASE_STEPS):
+        board.step()
+    rows = [l.strip() for l in board.video.kernel_text()]
+    check("'# echo Hi>/tmp/kb && cat /tmp/kb' typed on the SCREEN",
+          '# echo Hi>/tmp/kb && cat /tmp/kb' in rows,
+          repr([r for r in rows if r]))
+    check("redirected file read back: 'Hi' on its own SCREEN row",
+          'Hi' in rows, repr([r for r in rows if r]))
 
 
 def main():

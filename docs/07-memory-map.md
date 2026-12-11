@@ -723,6 +723,42 @@ at 0x29), 0x2b backslash, 0x2c-0x35 'zxcvbnm,./', 0x36 '*'. Verified
 live: '/'=0x35, 'c'=0x2e, 'y'=0x15 (the previous session's row-3
 guesses were shifted and typed '.etx.gettp' instead of '/etc/getty').
 
+**Keyboard break codes and the kernel ktab (2026-12-11, handover item
+8).** Traced live on the hires config (Vol1.Hi.Res, single-user shell)
+and repeated on lores (Vol1.Low.Res, root login on the video getty):
+
+- The kernel's Port A ISR (vector 8) reads **PCDATA (port 0x001F)
+  first, ANDs it with 0x0004** (kernel 0x3E:252E, `and r1,#0x0004`)
+  into its make/break flag, then reads PADATA (0x001B) and **clears
+  bit 7** (0x3E:2540, `res r1,#7`) [C]. So a key RELEASE is signalled
+  by PCDATA bit 2 = 1; the ROM getchar's "accept only with bit 2
+  clear" is the same rule [C]. The keyboard MCU itself reports
+  releases as code|0x80 [S: PyReveng3 example_kbd.py, "key release
+  marked by bit 7"]; the emulator latches code|0x80 and sets PC2 for a
+  break (c900/cio.py `release()`). How the MCU byte reaches PA7/PC2 on
+  the board is [TBD]. Before this the model always read PC2 = 0, so a
+  Shift make was never released: `0x2A 'a' 0xAA 'b'` typed `AB`.
+- **The kernel's own ktab** lives at logical 3E:4E9C, 4 bytes per scan
+  code: flags, normal, shift, ctrl [C: RAM dump at the park + the ISR's
+  `addl rr0,#0x3e004e9c` index of code*4]. Flags 0x40 = modifier
+  (0x1D Ctrl, 0x2A left Shift, 0x36 right Shift, 0x38 Alt), 0x08 =
+  lock (0x3A Caps Lock, 0x45 Num Lock), 0x22 = letter (Caps applies).
+  The layout is IBM PC/XT set 1: **0x0E = Backspace** (normal 0x08,
+  ctrl 0x7F), 0x0F Tab, 0x01 Esc, **0x37 = '*'**, 0x29 '`'/'~', shift
+  row '!@#$%^&*()_+', '|' = shift 0x2B, '<' '>' '?' = shift 0x33-0x35.
+  **Correction:** the earlier "0x36 '*'" pin above was never typed;
+  0x36 is the right Shift key (ktab flags 0x40). The boot ROM getchar
+  tables (normal from ROM 0x76a7, shift from 0x770b, indexed by scan
+  code) agree for every printable code.
+- Verified end to end on BOTH configs: `echo Ab<BS>Cd | cat` prints
+  `ACd`, and `echo X>/tmp/k; cat /tmp/k && echo Y&` prints `X`, `Y`
+  and a background pid. `c900/keyboard.py` maps host characters to
+  these key events (capitals and symbols as left-Shift make, key,
+  left-Shift break). Asserted in tests/test_cio_keyboard.py,
+  tests/test_login_shell.py (phase 4) and tests/test_video_lores.py.
+- Vol1 has no `wc` in /bin (`Can't find wc`), so the gates pipe into
+  `cat`.
+
 **Coherent filesystem reader (offline, for inspecting Vol1).** Dir
 entries: 16 bytes (u16 inode LE + 14-byte name). Inode table starts at
 block 2, **64-byte inodes, 1-based**; mode u16 LE at 0, nlink at 2, uid

@@ -51,6 +51,17 @@ register semantics and reads them back]:
   PCDATA returns the accept status (bit 2 clear) while a key is
   latched; both data-register reads fall back to plain read-back
   so the ROM register test passes at port 0x001B [C: boot traces].
+- key release (break): release() queues a break event for a scan
+  code. The keyboard MCU reports releases with bit 7 of the scan
+  code set [S: PyReveng3 examples/CBM900/example_kbd.py, "key
+  release marked by bit 7"], so PADATA hands code|0x80; the host
+  sees the release through PCDATA bit 2 (AUX_BREAK), which reads
+  1 while a break is latched and 0 for a make [C: the Coherent
+  kernel's Port A ISR reads port 0x001F, ANDs 0x0004 into its
+  make/break flag (kernel 0x3e252e) and strips PADATA bit 7 with
+  RES 7 (0x3e2540); the ROM getchar accepts a key only with bit 2
+  clear]. How the MCU's serial byte reaches PA7/PC2 on the board
+  is [TBD]; both readers agree on the observable contract above.
 
 Interrupt model (machine layer, milestone 5c):
 - pa_interrupt(): Port A interrupt pending = PACS IP & IE and the
@@ -96,6 +107,10 @@ MODE_REB = 0x04            # CT3 mode bit 2: retrigger enable [S: bus.c]
 
 KEY_READY = 0x02           # PACS bit 1 as the ROM's getchar reads it [C]
 AUX_ACCEPT = 0x00          # PCDATA bit 2 clear: accept the key [C]
+AUX_BREAK = 0x04           # PCDATA bit 2 set: latched key is a release
+                           # [C: kernel ISR "and r1,#4", docs/07 §15.7]
+KEY_BREAK = 0x80           # break code = make code | 0x80 [S: PyReveng3
+                           # CBM900 keyboard MCU notes]
 
 # legacy port aliases (getchar protocol, milestone 3f) [C]
 KBD_STATUS = 0x0011
@@ -147,9 +162,10 @@ class Z8036CIO:
         self.ct3_running = False
         self.ct3_accum = 0
         # keyboard channel state
-        self._queue = []              # pending keys (ASCII strings)
+        self._queue = []              # pending (code, is_break) events
         self._latched = None         # key handed to the data register
         self._ready = False          # a key is latched [C: getchar]
+        self._break = False          # the latched key is a release
 
     # ------------------------------------------------ keyboard input
 
@@ -160,9 +176,18 @@ class Z8036CIO:
         queue and sets the PACS interrupt-pending bit without a
         read having to happen first [S: the kernel's kb.c services
         Port A from the interrupt, not from a poll]."""
+        self._enqueue(ord(key[:1]) & 0x7F, False)
+
+    def release(self, key):
+        """Queue the release (break) of a scan code: PADATA hands
+        code|0x80 and PCDATA bit 2 reads 1 while it is latched
+        [S: PyReveng3 MCU notes; C: kernel ISR, docs/07 §15.7]."""
+        self._enqueue(ord(key[:1]) & 0x7F, True)
+
+    def _enqueue(self, code, is_break):
         if not self.keyboard:
             raise ValueError("%s has no keyboard channel" % self.name)
-        self._queue.append(key[:1])
+        self._queue.append((code, is_break))
         self._poll()
 
     def type(self, text):
@@ -172,7 +197,9 @@ class Z8036CIO:
 
     def _poll(self):
         if self._queue and not self._ready:
-            self._latched = ord(self._queue.pop(0)) & 0x7F
+            code, is_break = self._queue.pop(0)
+            self._latched = code | (KEY_BREAK if is_break else 0)
+            self._break = is_break
             self._ready = True
             # key available: raise the Port A interrupt [S: kb.c]
             self.regs[REG_PACS] |= CS_IP
@@ -226,6 +253,7 @@ class Z8036CIO:
                 key = self._latched          # reading the data register
                 self._ready = False          # consumes the key [C]
                 self._latched = None
+                self._break = False
                 self.regs[REG_PACS] &= ~CS_IP
                 return key
             return self.regs[reg]            # read-back (bypasses the
@@ -234,7 +262,8 @@ class Z8036CIO:
                                              # port 0x001B) [C]
         if reg == REG_PCDATA and self.keyboard:
             if self._ready:
-                return AUX_ACCEPT            # bit 2 clear: accept [C]
+                # bit 2: 0 = make (accept), 1 = break [C: kernel ISR]
+                return AUX_BREAK if self._break else AUX_ACCEPT
             return self.regs[reg]
         if self.in_reset and reg != REG_MICR:
             return 0x00                      # reset latch [S: bus.c]
