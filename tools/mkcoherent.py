@@ -54,7 +54,7 @@ PROMPT_TIMEOUT = 8_000_000    # cap waiting for a prompt/echo
 # C900 keyboard scan codes (kernel ktab, docs/07 §15.7): 0x02-0x0d
 # '1234567890-=', 0x10-0x1b 'qwertyuiop[]', 0x1c Enter, 0x1e-0x28
 # "asdfghjkl;'", 0x29 backtick, 0x2b backslash, 0x2c-0x35
-# 'zxcvbnm,./', 0x36 '*'. SPACE: 0x39 [S - PC set-1 position; the
+# 'zxcvbnm,./', 0x37 '*' (0x36 is right Shift; docs/07 §15.7). SPACE: 0x39 [S - PC set-1 position; the
 # wide spacebar key; NOT yet live-pinned — the ktab lives in the
 # boot ROM, which is not committed, so build_image live-verifies the
 # echo of a spaced line on every run before trusting it].
@@ -70,7 +70,7 @@ SCAN['`'] = 0x29
 SCAN['\\'] = 0x2b
 for _i, _ch in enumerate('zxcvbnm,./'):
     SCAN[_ch] = 0x2c + _i
-SCAN['*'] = 0x36
+SCAN['*'] = 0x37
 SCAN[' '] = 0x39
 
 # C900 Release Notes §4: floppy drive 1 is /dev/fd1, filesystem is

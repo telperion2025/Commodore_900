@@ -34,7 +34,9 @@ from c900.cio import (Z8036CIO, CIO2_RANGES, KBD_STATUS, KBD_DATA,
                       KBD_AUX, REG_MICR, REG_PAIV, REG_PACS,
                       REG_CSC, REG_PADATA, REG_TC_MSB, REG_TC_LSB,
                       MICR_MIE, CS_IUS, CS_IE, CS_IP, CS_GCB,
-                      CS_TCB, AUX_ACCEPT)
+                      CS_TCB, AUX_ACCEPT, AUX_BREAK)
+from c900.keyboard import (key_events, text_events, SC_LSHIFT,
+                           SC_BACKSPACE, SC_CTRL)
 from c900.serial import (SccConsole, SCC_STATUS, SCC_DATA,
                          RR0_IDLE, RX_READY, TX_EMPTY, SCC_BASE)
 
@@ -126,6 +128,54 @@ def test_keyboard_channel():
         check('press on a keyboard-less CIO raises', False)
     except ValueError:
         check('press on a keyboard-less CIO raises', True)
+
+
+def test_keyboard_break_and_keymap():
+    """Key release (break) and the host-character keymap.
+
+    release() latches code|0x80 and PCDATA bit 2 reads 1 for it,
+    0 for a make [C: the kernel's Port A ISR ANDs PCDATA with 0x04
+    for its make/break flag, docs/07 §15.7]. The keymap types
+    capitals and shifted symbols as left-Shift make, key, left-Shift
+    break, and Backspace as scan code 0x0E [C: kernel ktab]."""
+    k = Z8036CIO(name='C1', keyboard=True)
+    k.write(0, 0x0001, 0x00)             # leave reset
+    k.press(chr(SC_LSHIFT))
+    check('make: PCDATA bit 2 clear', k.read(0, KBD_AUX) == AUX_ACCEPT)
+    check('make: PADATA hands the code',
+          k.read(0, KBD_DATA) == SC_LSHIFT)
+    k.release(chr(SC_LSHIFT))
+    check('break raises the PACS IP bit', k.read(0, KBD_STATUS) == CS_IP)
+    check('break: PCDATA bit 2 set (0x04)',
+          k.read(0, KBD_AUX) == AUX_BREAK)
+    check('break: PADATA hands code|0x80',
+          k.read(0, KBD_DATA) == SC_LSHIFT | 0x80)
+    check('break consumed: IP clear', k.read(0, KBD_STATUS) == 0x00)
+    k.press('a')
+    check('a make after a break reads accept on PCDATA',
+          k.read(0, KBD_AUX) == AUX_ACCEPT)
+    check("'A' types as LShift make, 'a' key, LShift break",
+          key_events('A') == [(0x2A, False), (0x1E, False),
+                              (0x2A, True)])
+    check("'|' is shifted backslash (0x2B)",
+          key_events('|') == [(0x2A, False), (0x2B, False),
+                              (0x2A, True)])
+    check("'>' and '&' are shifted 0x34 and 0x08",
+          key_events('>')[1] == (0x34, False)
+          and key_events('&')[1] == (0x08, False))
+    check('Backspace and DEL both type scan code 0x0E',
+          key_events('\b') == [(SC_BACKSPACE, False)]
+          and key_events('\x7f') == [(SC_BACKSPACE, False)])
+    check("'*' is its own key 0x37, not right Shift 0x36",
+          key_events('*') == [(0x37, False)])
+    check('Ctrl-C types as Ctrl make, c key, Ctrl break',
+          key_events('\x03') == [(SC_CTRL, False), (0x2E, False),
+                                  (SC_CTRL, True)])
+    try:
+        text_events('\u00a3')
+        check('an untypeable character raises', False)
+    except ValueError:
+        check('an untypeable character raises', True)
 
 
 def test_pacs_command_nibble():
@@ -325,6 +375,7 @@ def test_real_rom_gate():
 def main():
     test_register_file_and_reset_latch()
     test_keyboard_channel()
+    test_keyboard_break_and_keymap()
     test_pacs_command_nibble()
     test_ct3_counter_timer()
     test_interrupt_model()

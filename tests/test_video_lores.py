@@ -316,6 +316,34 @@ def test_coherent_lores_gate():
           nonblank and all(a == 0x07 for (_c, a) in nonblank),
           repr(sorted(set(a for _c, a in nonblank))))
 
+    # Shift, key release and Backspace on the lo-res console
+    # (handover item 8): log in as root on the video getty, then
+    # type a shifted, piped line [C: kernel ktab + Port A ISR,
+    # docs/07 §15.7].
+    from c900.keyboard import text_events
+    kb = board.keyboard
+
+    def type_text(text):
+        for code, is_break in text_events(text):
+            (kb.release if is_break else kb.press)(chr(code))
+            for _ in range(600_000):
+                board.step()
+                if not kb._ready:
+                    break
+            for _ in range(100_000):
+                board.step()
+        for _ in range(4_000_000):
+            board.step()
+
+    type_text('root\r')
+    type_text('echo Ab\bCd | cat\r')
+    rows = [l.strip() for l in board.video.console_text()]
+    check("lo-res console: '# echo ACd | cat' typed (capitals, "
+          'Shift release, Backspace, |)',
+          '# echo ACd | cat' in rows, repr([r for r in rows if r]))
+    check("lo-res console: pipe output 'ACd' on its own row",
+          'ACd' in rows, repr([r for r in rows if r]))
+
 
 def main():
     test_port_protocol()
