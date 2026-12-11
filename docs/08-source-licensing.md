@@ -109,6 +109,7 @@ material is used (docs/01, 06, 07 and code headers).
 | **MAME C900 driver** (`src/mame/commodore/c900.cpp`) | BSD-3-Clause | Config reference only; it does not model the Z8010 |
 | **PyReveng3** (PHK) | BSD-2-Clause | See §1 |
 | **Coherent 0.7.3** (Mark Williams Company) | BSD-3-Clause since the 2015 open-source release | Disk images in `assets/` for boot testing; provenance of the C900-specific port tracked as an open item (README) |
+| **Spleen 5x8** bitmap font 2.3.0 (Frederic Cambus, github.com/fcambus/spleen, commit 64aa9c9) | BSD-2-Clause | The synthetic boot ROM's own hi-res console font (Commodore_900_synthrom: `third_party/spleen/spleen-5x8.bdf` + `LICENSE` vendored with the notice retained; `tools/mkfont.py` doubles each glyph to 2x2 into the ROM image, docs/02 §3.14 there). Replaces any use of the Commodore chargen in the clean-room ROM; the ROM image carries the font's copyright notice in its source comments |
 | Frank Hughes **C900 Hardware Spec** (1985) scan | Commodore internal document, scan on vintagecomputer.ca / archive.org | Consulted in docs/01; the Rev 1.5 full text now arbitrated for docs/02 v1.13 + docs/07 §16 — see the vintagecomputer.ca credit above |
 
 ## 3. ROM/disk binaries in this repository
