@@ -66,7 +66,8 @@ applicable to his respective repositories.
 The Coherent 0.7.3 disk images in `assets/` and the uncommitted C900
 boot EPROM dumps are Commodore/MOS firmware or Mark Williams Coherent
 binaries (Mark Williams Company released Coherent as open source under
-the BSD-3-Clause licence in 2015), used under the README's
-development-only policy; they are not
+the BSD-3-Clause licence in 2015; whether that release covers the
+Commodore 900 port of 0.7.3 is not yet confirmed), used under the
+README's development-only policy; they are not
 covered by this project's MIT licence and remain the property of their
 copyright holders.
