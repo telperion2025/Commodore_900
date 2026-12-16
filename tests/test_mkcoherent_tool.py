@@ -67,7 +67,7 @@ def test_end_to_end():
     out = os.path.join(HERE, 'mkcoherent_out.img')
     try:
         mkcoherent.build_image(
-            out, 2300, '/etc/motd',
+            out, 2300, '/etc/passwd',
             os.path.join(ROM_DIR, 'EPROM_C_900_boot-L_V_1.0.bin'),
             os.path.join(ROM_DIR, 'EPROM_C_900_boot-H_V_1.0.bin'),
             os.path.join(HERE, '..', 'assets',
@@ -78,9 +78,9 @@ def test_end_to_end():
               size == 2300 * 512, str(size))
         with open(out, 'rb') as f:
             head = f.read(1024)
-        check('block 1 is a Coherent superblock (nonzero, not the '
-              'blank pattern)',
-              any(head[512:]) and head[:512] != b'\0' * 512)
+        # block 0 is the boot block, which a fresh mkfs leaves zeroed
+        check('block 1 is a Coherent superblock (not the blank '
+              'pattern)', any(head[512:1024]))
     finally:
         if os.path.exists(out):
             os.remove(out)

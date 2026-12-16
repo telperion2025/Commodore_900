@@ -47,7 +47,11 @@ def main():
             results.append((name, 'ok', '', 0))
         except SystemExit as e:
             code = e.code or 0
-            results.append((name, 'FAIL' if code else 'ok', '', code))
+            detail = ''
+            if not isinstance(code, int):
+                # SystemExit('message'): a failure with a reason
+                detail, code = str(code).splitlines()[0][:100], 1
+            results.append((name, 'FAIL' if code else 'ok', detail, code))
         except Exception as e:                              # noqa: BLE001
             results.append((name, 'CRASH', '%s: %s' % (type(e).__name__, e), 1))
     sys.argv = old_argv
