@@ -63,3 +63,9 @@ ROM and disk images are stored in this repository **purely for development** of 
 **Synthetic-alternative mandate:** wherever possible, synthetic (reverse-engineered, clean-room) ROM and disk images are to be created as alternatives, validated against the real dumps. The real dumps remain the conformance oracle; the synthetic versions make routine development and testing independent of the copyrighted material.
 
 If you hold rights to an image and object to its presence, please open an issue and it will be removed promptly.
+
+## Licence
+
+Copyright (c) 2026 Andrew Christison. Copyright (c) 2026 Dead Silicon.
+Released under the MIT licence (`LICENSE`); third-party material is
+listed in `THIRD_PARTY_NOTICES.md`.
