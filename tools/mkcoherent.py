@@ -2,10 +2,11 @@
 """mkcoherent — build a working Coherent floppy image with the emulator.
 
 Runs the C900 emulator headlessly, boots the real Coherent 0.7.3 with
-the boot EPROMs, logs in as root, then — exactly like the real
-procedure in the C900 Release Notes §4 ("Using floppy disks") —
-swaps the floppy medium for a fresh blank one, formats it with the
-authentic ``/etc/mkfs``, mounts it at ``/f0``, copies a file onto it,
+the boot EPROMs, logs in as root, then — following the procedure in
+the C900 Release Notes §4 ("Using floppy disks"), but on the hard-disk
+channel, because the running root filesystem is the boot floppy (see
+HD_DEVICE) — swaps that medium for a fresh blank one, formats it with
+the authentic ``/etc/mkfs``, mounts it at ``/f0``, copies a file onto it,
 unmounts it, and finally FLUSHES the in-memory medium back to the
 image file (the one thing the emulator never did: hdc writes lived
 only in RAM; this tool is that missing save path).
@@ -17,7 +18,7 @@ C900 with a floppy writer).
 Usage:
     python3 tools/mkcoherent.py out.img
     python3 tools/mkcoherent.py out.img --verify
-    python3 tools/mkcoherent.py out.img --blocks 2300 --src /etc/motd
+    python3 tools/mkcoherent.py out.img --blocks 2300 --src /etc/passwd
 
 Requirements: the boot EPROM dumps (assets/roms/, not committed —
 see docs/07 §1) and a Coherent Vol 1 image (committed in assets/).
@@ -50,6 +51,7 @@ SETTLE_STEPS = 100_000        # after key consumption, before next key
 CONSUME_STEPS = 600_000       # cap waiting for one key to be read
 PHASE_STEPS = 6_000_000       # settle after a typed line
 PROMPT_TIMEOUT = 8_000_000    # cap waiting for a prompt/echo
+SCREEN_POLL = 100_000         # steps between screen decodes
 
 # C900 keyboard scan codes (kernel ktab, docs/07 §15.7): 0x02-0x0d
 # '1234567890-=', 0x10-0x1b 'qwertyuiop[]', 0x1c Enter, 0x1e-0x28
@@ -77,6 +79,14 @@ SCAN[' '] = 0x39
 # 2300 blocks, mount point /f0. mkfs/mount/umount live in /etc.
 FD_DEVICE = '/dev/fd1'
 MOUNT_POINT = '/f0'
+# The image is built on the HARD-DISK channel, not fd1: the kernel roots
+# on the boot floppy (rootdev doctrine), so blanking fd1 mid-session
+# feeds zero pages to the shell, which dies in 'Argument too long'
+# errors [C: reproduced here; the V3 port's tools/mkcoherent.pas made
+# the same move]. The hd channel only carries the boot image as a
+# convenience and the kernel never mounts it, so it is safe to blank.
+HD_DEVICE = '/dev/hd0'
+SEED_NAME = 'success'           # /etc/motd does not exist in 0.7.3
 
 
 def scan_codes(line):
@@ -104,6 +114,7 @@ class Session:
         self.cpu, self.board = cpu, board
         self.console = bytearray()
         self.verbose = verbose
+        self._font = False
 
         # tap user-mode write(4): console chars sit in regs[12]
         # [C: 5c suite; wrapper accepts *args]
@@ -179,7 +190,43 @@ class Session:
         raise SystemExit('timeout waiting for %s; console tail:\n%r'
                          % (what or needle, tail))
 
+    # -- the decoded kernel screen -----------------------------------
+    # getty, ls and the tty echo reach the console as block writes or
+    # from the kernel, which the write(4) tap above cannot see (docs/07
+    # s15.7; tests/test_login_shell.py checks the login prompt the same
+    # way): text that is not a single-char user write is read back from
+    # the hires screen in the kernel's own font.
+    def screen_text(self):
+        """The kernel console's 85x32 text grid, joined by newlines."""
+        video = self.board.video
+        if not self._font:
+            self._font = video.load_kernel_font(
+                bytes(self.cpu.mem)) is not None
+        return '\n'.join(video.kernel_text())
+
+    def wait_screen(self, needle, cap=PROMPT_TIMEOUT, what=None,
+                    every=SCREEN_POLL):
+        """Step until `needle` (str) shows on the decoded screen."""
+        done = 0
+        while done < cap:
+            self._steps(every)
+            done += every
+            if needle in self.screen_text():
+                return
+        lines = [l.rstrip() for l in self.screen_text().split('\n')
+                 if l.strip()]
+        raise SystemExit('timeout waiting for %s on the screen; last '
+                         'rows:\n%r' % (what or needle, lines[-4:]))
+
     # -- the diskette swap ------------------------------------------
+    def insert_hard_disk(self, image_bytes):
+        """Swap the hard-disk medium mid-session (see HD_DEVICE)."""
+        self.hdc.hd.image = bytearray(image_bytes)
+        self.hdc.hd.sectors = len(image_bytes) // 512
+        if self.verbose:
+            print('  hard-disk medium swapped: %d blocks'
+                  % self.hdc.hd.sectors)
+
     def insert_diskette(self, image_bytes):
         """Swap the floppy medium in drive 1 — the emulator-age
         equivalent of popping the diskette out mid-session; the
@@ -209,22 +256,24 @@ def find_hdc_images(root):
 
 def login_root(s, verbose=False):
     """getty -> root login -> '# ' prompt (the proven 5c chain),
-    then a live space-code check: the typed 'ls /etc' line must come
-    back in the console echo with the space intact."""
+    then a live space-code check: the typed 'ls /etc/mkfs' must list
+    the file, which it only does if the space was typed."""
     s.type_line('/etc/getty')
-    s.wait_for(b'Coherent login: ', what='the login prompt')
+    s.wait_screen('Coherent login: ', what='the login prompt')
     s.type_line('root')
     s.wait_for(b'# ', what='the root shell prompt')
-    n0 = len(s.console)
-    s.type_line('ls /etc')
+    s.type_line('ls /etc/mkfs')
     s.wait_for(b'# ', what='space-check prompt')
-    echo = bytes(s.console[n0:])
-    if b'ls /etc' not in echo:
+    # ls prints the bare path on its own row only if the space parsed
+    # as an argument separator ('ls/etc/mkfs' is a missing command)
+    rows = [l.strip() for l in s.screen_text().split('\n')]
+    if '/etc/mkfs' not in rows:
         raise SystemExit(
-            'SPACE SCAN CODE NOT VERIFIED: the typed "ls /etc" did not '
-            'echo with a space (%r). The ktab space entry lives in the '
-            'uncommitted boot ROM; adjust SCAN[" "] in tools/'
-            'mkcoherent.py and re-run.' % echo[-80:])
+            'SPACE SCAN CODE NOT VERIFIED: "ls /etc/mkfs" did not list '
+            'the file (screen: %r). The ktab space entry '
+            'lives in the uncommitted boot ROM; adjust SCAN[" "] in '
+            'tools/mkcoherent.py and re-run.'
+            % [r for r in rows if r][-3:])
     if verbose:
         print('  logged in as root; space scan code 0x%02x verified '
               'live' % SCAN[' '])
@@ -242,26 +291,26 @@ def build_image(out_path, blocks, src, rom_lo, rom_hi, boot, verify,
     s.boot_to_shell()
     login_root(s, verbose)
 
-    print('[2/3] swapping in the blank diskette and building the '
-          'filesystem with Coherent mkfs ...')
-    s.insert_diskette(blank)
-    s.type_line('/etc/mkfs %s %d' % (FD_DEVICE, blocks))
+    print('[2/3] swapping in the blank hard-disk medium and building '
+          'the filesystem with Coherent mkfs ...')
+    s.insert_hard_disk(blank)
+    s.type_line('/etc/mkfs %s %d' % (HD_DEVICE, blocks))
     s.wait_for(b'# ', what='mkfs completion prompt')
     if b"Can't find" in bytes(s.console[-400:]):
         raise SystemExit('mkfs was not found — aborting')
-    s.type_line('/etc/mount %s %s' % (FD_DEVICE, MOUNT_POINT))
+    s.type_line('/etc/mount %s %s' % (HD_DEVICE, MOUNT_POINT))
     s.wait_for(b'# ', what='mount completion prompt')
     # seed the filesystem: one real file copied on by Coherent itself
-    s.type_line('cp %s %s/motd' % (src, MOUNT_POINT))
+    s.type_line('cp %s %s/%s' % (src, MOUNT_POINT, SEED_NAME))
     s.wait_for(b'# ', what='cp completion prompt')
-    s.type_line('/etc/umount %s' % FD_DEVICE)
+    s.type_line('/etc/umount %s' % HD_DEVICE)
     s.wait_for(b'# ', what='umount completion prompt')
     s.type_line('sync')
     s.wait_for(b'# ', what='sync completion prompt')
 
     print('[3/3] flushing the medium to %s ...' % out_path)
     with open(out_path, 'wb') as f:
-        f.write(bytes(s.hdc.floppy.image))
+        f.write(bytes(s.hdc.hd.image))
     size = os.path.getsize(out_path)
     print('  wrote %d bytes (%d blocks) — a Coherent-built filesystem'
           % (size, size // 512))
@@ -276,18 +325,18 @@ def build_image(out_path, blocks, src, rom_lo, rom_hi, boot, verify,
         v = Session(rom_lo, rom_hi, boot, boot)
         v.boot_to_shell()
         login_root(v, verbose)
-        v.insert_diskette(fresh)
-        v.type_line('/etc/mount %s %s' % (FD_DEVICE, MOUNT_POINT))
+        v.insert_hard_disk(fresh)
+        v.type_line('/etc/mount %s %s' % (HD_DEVICE, MOUNT_POINT))
         v.wait_for(b'# ', what='verify mount prompt')
         v.type_line('ls %s' % MOUNT_POINT)
         v.wait_for(b'# ', what='ls completion')
-        text = bytes(v.console)
-        if b'motd' not in text[-300:]:
+        if SEED_NAME not in v.screen_text():
             raise SystemExit('VERIFY FAILED: the seeded file is not '
                              'visible on the mounted image')
-        v.type_line('/etc/umount %s' % FD_DEVICE)
-        print('  verified: /%s/motd is present on the mounted image'
-              % MOUNT_POINT.strip('/'))
+        v.type_line('/etc/umount %s' % HD_DEVICE)
+        v.wait_for(b'# ', what='verify umount prompt')
+        print('  verified: %s/%s is present on the mounted image'
+              % (MOUNT_POINT, SEED_NAME))
     return out_path
 
 
@@ -301,7 +350,7 @@ def main(argv=None):
     ap.add_argument('--blocks', type=int, default=2300,
                     help='filesystem size in blocks '
                          '(C900 720K floppy = 2300, the default)')
-    ap.add_argument('--src', default='/etc/motd',
+    ap.add_argument('--src', default='/etc/passwd',
                     help='file copied onto the new filesystem as seed '
                          'content (must be typable-free: it is copied '
                          'by Coherent itself)')
