@@ -1,5 +1,8 @@
 # Third-Party Notices
 
+This project is Copyright (c) 2026 Andrew Christison and Copyright (c)
+2026 Dead Silicon, released under the MIT licence in `LICENSE`.
+
 This project incorporates material from third-party sources. The
 full notices required by their licences are reproduced here (see
 docs/08-source-licensing.md for how each source is used).
@@ -62,6 +65,8 @@ applicable to his respective repositories.
 
 The Coherent 0.7.3 disk images in `assets/` and the uncommitted C900
 boot EPROM dumps are Commodore/MOS firmware or Mark Williams Coherent
-binaries used under the README's development-only policy; they are not
+binaries (Mark Williams Company released Coherent as open source under
+the BSD-3-Clause licence in 2015), used under the README's
+development-only policy; they are not
 covered by this project's MIT licence and remain the property of their
 copyright holders.
